@@ -71,7 +71,7 @@ if ! cmp -s requirements.txt "$state/demo-requirements.txt"; then
 fi
 if [ ! -x frontend/node_modules/.bin/vite ] ||
     ! cmp -s frontend/package-lock.json "$state/demo-package-lock.json"; then
-    (cd frontend && npm ci)
+    (cd frontend && ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci)
     cp frontend/package-lock.json "$state/demo-package-lock.json"
 fi
 

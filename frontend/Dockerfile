@@ -1,7 +1,7 @@
 FROM node:24-alpine AS build
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./frontend/
-RUN npm --prefix frontend ci
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm --prefix frontend ci
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.mjs frontend/local-speech.mjs ./frontend/
 COPY frontend/src ./frontend/src
 COPY demo_assets/hinglish.wav ./demo_assets/hinglish.wav
