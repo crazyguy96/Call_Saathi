@@ -1,22 +1,23 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AudioLines, Mic, PhoneIncoming, PhoneOff, Send, Square } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
+import { Mic, PhoneIncoming, PhoneOff, Square, Volume2 } from 'lucide-react'
 import { callerApi, errorText, routes, type CallEnd, type CallStart, type Mode, type OwnerApi } from './api'
-import { Dialog, Loading, Problem, SpeechControls, useRecorder, useResource, useSpeech } from './ui'
+import { Dialog, Loading, Problem, useRecorder, useResource, useSpeech } from './ui'
+import { useBrowserVoice } from './useBrowserVoice'
+import { useTurnDetection } from './useTurnDetection'
 
 const demoContacts = [
   { name: 'Rahul · customer', number: '+12025550102' },
   { name: 'Meera · family', number: '+12025550101' },
 ]
-const demoLine = 'Mera naam Rahul Sharma hai. Mujhe 100 units steel sheets kal shaam tak chahiye. Owner ko bolna quotation bhej de.'
-type Turn = { role: 'caller' | 'assistant'; text: string; language?: string | null }
+const bars = [12, 20, 33, 23, 42, 53, 35, 43, 24, 18, 11]
+type Phase = 'speaking' | 'listening' | 'thinking' | 'paused'
+type SpokenReply = { text: string; language: string | null; fallback?: string; endsCall?: boolean }
 
 export function Simulator({ api, mode, close, onFinish, onOpen }: {
   api: OwnerApi; mode?: Mode; close: () => void; onFinish: () => void; onOpen: (id: string) => void
 }) {
   const [number, setNumber] = useState('')
   const [call, setCall] = useState<CallStart>()
-  const [turns, setTurns] = useState<Turn[]>([])
-  const [text, setText] = useState('')
   const [consent, setConsent] = useState(false)
   const [closed, setClosed] = useState(false)
   const [busy, setBusy] = useState('')
@@ -24,19 +25,103 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
   const [receipt, setReceipt] = useState<CallEnd>()
   const [answered, setAnswered] = useState(false)
   const [seconds, setSeconds] = useState(0)
+  const [phase, setPhase] = useState<Phase>('paused')
+  const [demoLanguage, setDemoLanguage] = useState('en-IN')
+  const [retry, setRetry] = useState<'listen' | 'replay'>('listen')
+  const lastReply = useRef<SpokenReply | null>(null)
+  const revision = useRef(0)
+  const finalizing = useRef(false)
   const ringDeadline = useRef(0)
   const resolving = useRef(false)
   const autoAttempted = useRef(false)
+  const meter = useRef<HTMLDivElement>(null)
   const speech = useSpeech()
-  const recorder = useRecorder()
+  const recorder = useRecorder(true)
+  const browserVoice = useBrowserVoice()
   const contacts = useResource(api.contacts, 0)
-  const tail = useRef<HTMLDivElement>(null)
-  const lastReply = turns.findLast(turn => turn.role === 'assistant')
   const currentMode = call?.mode ?? mode
-  const caller = call?.call_token ? callerApi(call.call_id, call.call_token) : null
-  const captureBusy = recorder.recording || recorder.starting
-  const active = Boolean(caller && !receipt)
-  useEffect(() => { tail.current?.scrollIntoView({ block: 'nearest' }) }, [turns])
+  const canRecord = typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof MediaRecorder !== 'undefined'
+  const hasCaller = Boolean(call?.call_token)
+  const micOpening = recorder.starting || browserVoice.state === 'starting'
+  const speaking = phase === 'speaking'
+  const listening = phase === 'listening'
+
+  useEffect(() => () => { revision.current++ }, [])
+  useEffect(() => {
+    if (!listening) return
+    const microphoneError = recorder.error || browserVoice.error
+    if (microphoneError) {
+      setError(microphoneError)
+      setPhase('paused')
+    }
+  }, [listening, recorder.error, browserVoice.error])
+
+  useTurnDetection(listening ? recorder.stream : undefined, meter, speech.prepare, recorder.stop, reason => {
+    recorder.cancel()
+    pause(reason)
+  })
+
+  function pause(reason: string, next: 'listen' | 'replay' = 'listen') {
+    setRetry(next)
+    setError(reason)
+    setPhase('paused')
+  }
+
+  function listen(session: CallStart, hasConsent: boolean) {
+    if (!session.call_token) return
+    const turn = ++revision.current
+    const caller = callerApi(session.call_id, session.call_token)
+    setRetry('listen')
+    setError('')
+    setPhase('listening')
+
+    async function send(text: string, language?: string | null) {
+      if (revision.current !== turn) return
+      setPhase('thinking')
+      try {
+        const reply = await caller.message(text.trim())
+        if (revision.current !== turn) return
+        setConsent(reply.consent)
+        play(session, {
+          text: reply.text, language: reply.language, fallback: language ?? undefined, endsCall: reply.closed,
+        }, reply.consent)
+      } catch (cause) {
+        if (revision.current === turn) pause(errorText(cause))
+      }
+    }
+
+    if (session.mode === 'live' && canRecord) {
+      void recorder.start(async clip => {
+        if (revision.current !== turn) return
+        setPhase('thinking')
+        try {
+          const result = await caller.transcribe(clip, hasConsent)
+          await send(result.text, result.language)
+        } catch (cause) {
+          if (revision.current === turn) pause(errorText(cause))
+        }
+      })
+    } else if (browserVoice.available) {
+      const fallback = lastReply.current?.language
+      const language = session.mode === 'live' && fallback && fallback !== 'mixed' ? fallback : demoLanguage
+      browserVoice.start(language, transcript => void send(transcript, language))
+    } else {
+      pause('Microphone input is unavailable in this browser.')
+    }
+  }
+
+  function play(session: CallStart, reply: SpokenReply, hasConsent: boolean) {
+    const turn = ++revision.current
+    lastReply.current = reply
+    setError('')
+    setPhase('speaking')
+    speech.speak(reply.text, reply.language, reply.fallback, played => {
+      if (revision.current !== turn) return
+      if (reply.endsCall) void finish(session)
+      else if (played) listen(session, hasConsent)
+      else pause('The voice could not play. Replay the reply to continue.', 'replay')
+    })
+  }
 
   function showSession(session: CallStart) {
     setCall(session)
@@ -45,10 +130,7 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
       autoAttempted.current = false
       setSeconds(session.ringing_seconds)
     }
-    if (session.greeting) {
-      setTurns([{ role: 'assistant', text: session.greeting, language: session.language }])
-      speech.speak(session.greeting, session.language)
-    }
+    if (session.greeting) play(session, { text: session.greeting, language: session.language }, false)
   }
 
   async function resolveRing(callId: string, ownerAnswered: boolean) {
@@ -60,7 +142,7 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
       const session = await api.resolveRinging(callId, ownerAnswered)
       setAnswered(session.route === 'ring_owner')
       showSession(session)
-    } catch (error) { setError(errorText(error)) }
+    } catch (cause) { setError(errorText(cause)) }
     finally { resolving.current = false; setBusy('') }
   }
 
@@ -80,80 +162,56 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
   async function start(event: FormEvent) {
     event.preventDefault()
     if (busy || !number.trim()) return
+    speech.prepare()
     setBusy('Routing call…')
     setError('')
     try {
       showSession(await api.start(number.trim()))
-    } catch (error) { setError(errorText(error)) }
+    } catch (cause) { setError(errorText(cause)) }
     finally { setBusy('') }
   }
 
-  async function finish() {
-    if (!caller) return
+  async function finish(session: CallStart) {
+    if (!session.call_token || finalizing.current) return
+    finalizing.current = true
+    revision.current++
     setClosed(true)
+    browserVoice.cancel()
+    recorder.cancel()
     speech.stop()
-    setBusy('Finalizing call…')
+    setBusy('Ending call…')
     setError('')
     try {
-      const end = await caller.end()
+      const end = await callerApi(session.call_id, session.call_token).end()
       setReceipt(end)
       if (end.analysis_status !== 'failed') setCall(current => current && { ...current, call_token: null })
       onFinish()
-    } catch (error) { setError(errorText(error)) }
-    finally { setBusy('') }
+    } catch (cause) { setError(errorText(cause)) }
+    finally { finalizing.current = false; setBusy('') }
   }
 
-  async function send(value: string, language?: string | null) {
-    if (!caller || !value.trim()) return
-    setBusy('Waiting for the assistant…')
-    setError('')
-    speech.stop()
-    try {
-      const reply = await caller.message(value.trim())
-      setText('')
-      setTurns(current => [...current, { role: 'caller', text: value.trim() }, { role: 'assistant', text: reply.text, language: reply.language }])
-      setConsent(reply.consent)
-      if (reply.closed) { await finish(); return }
-      speech.speak(reply.text, reply.language, language ?? 'en-IN')
-    } catch (error) { setError(errorText(error)) }
-    finally { setBusy('') }
-  }
+  const voiceStatus = speaking ? (speech.playing ? 'Receptionist is speaking…' : 'Connecting voice…')
+    : listening ? (micOpening ? 'Opening microphone…' : 'Listening…')
+    : phase === 'thinking' ? 'Thinking…' : 'Call paused'
+  const waveState = speech.playing ? 'speaking' : recorder.recording ? 'recording'
+    : browserVoice.hearing ? 'hearing' : listening && !micOpening ? 'listening'
+    : phase === 'thinking' || speaking || micOpening ? 'waiting' : 'idle'
 
-  async function transcribe(blob: Blob, hadConsent: boolean) {
-    if (!caller) return
-    setBusy('Transcribing audio…')
-    setError('')
-    try {
-      const transcript = await caller.transcribe(blob, hadConsent)
-      setText(transcript.text)
-      await send(transcript.text, transcript.language)
-    } catch (error) { setError(errorText(error)) }
-    finally { setBusy('') }
-  }
-
-  async function sample() {
-    setBusy('Loading demo sample…')
-    setError('')
-    try {
-      const response = await fetch('/hinglish.wav')
-      if (!response.ok) throw new Error('The bundled sample is unavailable.')
-      await transcribe(new Blob([await response.arrayBuffer()], { type: 'audio/wav' }), consent)
-    } catch (error) { setError(errorText(error)) }
-    finally { setBusy('') }
-  }
-
-  return <Dialog title="Simulated call" close={close} locked={Boolean(busy || captureBusy || (active && !closed))}>
+  return <Dialog title="Simulated call" close={close} locked={Boolean(busy || (hasCaller && !closed))}>
     <div className="dialog-body">
-      <p className="muted mode-caption">{currentMode === 'live' ? 'Live AI' : currentMode === 'scripted_demo' ? 'Key-free demo' : 'Simulated telephony'}</p>
+      {!hasCaller && !receipt && <p className="muted mode-caption">{currentMode === 'live' ? 'Live AI' : 'Key-free demo'}</p>}
       {!call && <form onSubmit={start} className="stack">
-        <p>{currentMode === 'live' ? 'Choose a saved contact or enter a phone number to test your routing rules.' : 'Choose a demo caller or enter a phone number to test your routing rules.'}</p>
+        <p>{currentMode === 'live' ? 'Choose a saved contact or enter a phone number to start a voice call.' : 'Choose a demo caller or enter a phone number to start a voice call.'}</p>
         {currentMode === 'live' ? Boolean(contacts.data?.length) && <label>Saved contact<select value={contacts.data?.some(contact => contact.number === number) ? number : ''} disabled={Boolean(busy)} onChange={event => setNumber(event.target.value)}>
           <option value="">Choose a contact</option>{contacts.data?.map(contact => <option key={contact.contact_id} value={contact.number}>{contact.name}</option>)}
         </select></label> : <div className="actions">{demoContacts.map(contact => <button className="secondary" type="button" key={contact.number} disabled={Boolean(busy)} aria-pressed={number === contact.number} onClick={() => setNumber(contact.number)}>{contact.name}</button>)}</div>}
         <label>Caller phone number<input value={number} onChange={event => setNumber(event.target.value)} type="tel" autoComplete="off" placeholder="+12025550102" required /></label>
+        {currentMode === 'scripted_demo' && <label>Speaking language<select value={demoLanguage} disabled={Boolean(busy)} onChange={event => setDemoLanguage(event.target.value)}>
+          <option value="en-IN">English (India)</option><option value="hi-IN">Hindi</option>
+        </select></label>}
         <button className="primary" disabled={Boolean(busy) || !number.trim()}><PhoneIncoming size={18} /> Start simulated call</button>
       </form>}
-      {call && !caller && !receipt && <div className="panel route-result">
+      {call && !hasCaller && !receipt && <div className="panel route-result">
         <h3>{answered ? 'You answered the call' : call.ringing_seconds ? 'Unknown caller is ringing' : routes[call.route]}</h3>
         <p>{answered ? 'You took this simulated call.' : call.ringing_seconds ? (seconds > 0 ? 'AI will answer in ' + seconds + ' seconds if you leave it ringing.' : 'The ring timer has ended.') : call.route === 'ring_owner' ? 'The rules routed this simulated call to you.' : 'The rules blocked this simulated call.'}</p>
         <div className="actions">
@@ -162,37 +220,37 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
           <button className="secondary" disabled={Boolean(busy)} onClick={close}>{call.ringing_seconds ? 'Cancel simulation' : 'Done'}</button>
         </div>
       </div>}
-      {call && (caller || receipt) && <div className="stack">
-        <div className="split"><strong>{routes[call.route]}</strong><span className="chip">{consent ? 'Recording consent granted' : 'Recording consent pending'}</span></div>
-        <div className="conversation" aria-label="Caller conversation" aria-live="polite">{turns.map((turn, index) =>
-          <div key={index} className={'bubble ' + (turn.role === 'caller' ? 'mine' : '')}><span>{turn.role === 'caller' ? 'Caller' : 'Receptionist'}</span><p>{turn.text}</p></div>,
-        )}<div ref={tail} /></div>
-        {!closed && <>
-          <form className="stack" onSubmit={event => { event.preventDefault(); if (!busy && !captureBusy) void send(text) }}>
-            <label>Caller reply<textarea value={text} onChange={event => setText(event.target.value)} rows={2} placeholder="Type a reply…" disabled={Boolean(busy) || captureBusy} /></label>
-            <div className="actions">
-              <button className="primary" disabled={!text.trim() || Boolean(busy) || captureBusy}><Send size={17} /> Send reply</button>
-              {currentMode === 'live' && <button type="button" className="secondary" disabled={Boolean(busy) || recorder.starting || speech.speaking} onClick={() => recorder.recording ? recorder.stop() : void recorder.start(blob => void transcribe(blob, consent))}>{recorder.recording ? <Square size={16} /> : <Mic size={17} />}{recorder.recording ? 'Stop · ' + recorder.duration + 's' : recorder.starting ? 'Opening microphone…' : 'Record reply'}</button>}
-              {lastReply && <SpeechControls speech={speech} text={lastReply.text} language={lastReply.language ?? null} disabled={Boolean(busy) || captureBusy} />}
-            </div>
-          </form>
-          {currentMode === 'scripted_demo' && <div className="actions">
-            <button className="secondary" disabled={Boolean(busy)} onClick={() => setText(consent ? demoLine : 'Yes, I agree to the recording.')}>{consent ? 'Fill sample request' : 'Fill consent reply'}</button>
-            <button className="secondary" disabled={!consent || Boolean(busy)} onClick={() => void sample()}><AudioLines size={18} /> Use demo audio</button>
-          </div>}
-          <button className="secondary danger" disabled={Boolean(busy) || captureBusy} onClick={() => void finish()}><PhoneOff size={18} /> End call</button>
-        </>}
-        {closed && !receipt && !busy && <button className="secondary" onClick={() => void finish()}>Retry finalization</button>}
+      {call && (hasCaller || receipt) && <div className="stack">
+        {!closed && <div className="voice-stage call-voice">
+          <div ref={meter} className="voice-wave" data-state={waveState} aria-hidden="true">
+            {bars.map((height, index) => <span key={index} style={{
+              '--bar-height': height + 'px', '--bar-delay': -(index * 113 % 730) + 'ms',
+            } as CSSProperties} />)}
+          </div>
+          <p className="assistant-status" role="status">{voiceStatus}</p>
+          <div className="actions">
+            {phase === 'paused' && <button className="secondary" onClick={() => {
+              if (retry === 'replay' && lastReply.current) play(call, lastReply.current, consent)
+              else listen(call, consent)
+            }}>{retry === 'replay' ? <Volume2 size={17} /> : <Mic size={17} />}{retry === 'replay' ? 'Replay reply' : 'Resume listening'}</button>}
+            {speaking && speech.playing && consent && !lastReply.current?.endsCall && <button className="secondary" onClick={() => {
+              speech.stop()
+              listen(call, consent)
+            }}><Square size={17} /> Interrupt</button>}
+            <button className="secondary danger" onClick={() => void finish(call)}><PhoneOff size={18} /> End call</button>
+          </div>
+        </div>}
+        {closed && !receipt && !busy && <button className="secondary" onClick={() => void finish(call)}>Retry finalization</button>}
         {receipt && <div className="panel route-result">
           <h3>{receipt.status === 'discarded' ? 'Call discarded' : receipt.analysis_status === 'ready' ? 'Call recap is ready' : receipt.analysis_status === 'pending' ? 'Recap is processing' : receipt.analysis_status === 'failed' ? 'Call saved. Analysis failed.' : 'Call saved without a recap'}</h3>
           {receipt.status === 'discarded' ? <p>No call record was saved.</p> : <div className="actions">
             <button className="primary" onClick={() => onOpen(receipt.call_id)}>{receipt.analysis_status === 'ready' ? 'View call recap' : 'Open call details'}</button>
-            {receipt.analysis_status === 'failed' && caller && <button className="secondary" disabled={Boolean(busy)} onClick={() => void finish()}>Retry analysis</button>}
+            {receipt.analysis_status === 'failed' && hasCaller && <button className="secondary" disabled={Boolean(busy)} onClick={() => void finish(call)}>Retry analysis</button>}
           </div>}
         </div>}
       </div>}
-      {(busy || recorder.starting) && <Loading text={busy || 'Requesting microphone access…'} />}
-      <Problem message={error || recorder.error || speech.speechError} />
+      {busy && <Loading text={busy} />}
+      <Problem message={error} />
     </div>
   </Dialog>
 }

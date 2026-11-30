@@ -856,8 +856,8 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
             result = request.app.state.assistant.ask(body.text, body.conversation_id, body.confirmation_id)
         except MissingConversation:
             raise missing() from None
-        except AssistantUnavailable:
-            raise fail(503, 'provider_unavailable', 'Please retry shortly.') from None
+        except AssistantUnavailable as exc:
+            raise fail(503, 'provider_unavailable', str(exc) or 'Please retry shortly.') from None
         return AssistantTurn(**result, latency_ms=round((perf_counter() - start) * 1000),
                              mode=mode(request))
 

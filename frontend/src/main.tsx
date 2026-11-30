@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Bell, CalendarClock, ChevronDown, Headphones, KeyRound, MessageSquare, Phone, PhoneIncoming, Settings2, Sparkles } from 'lucide-react'
 import { ApiError, demoToken, errorText, formatDate, health, ownerApi, type CallDetail } from './api'
-import { AssistantPage, type Exchange } from './Assistant'
+import { AssistantPage } from './Assistant'
 import { Onboarding, loadOwner, ownerCategory, saveOwner } from './Onboarding'
 import { CallHistory, CallRecord, Inbox, PriorityAlerts, ReminderList, TaskCard, TaskSummary, TasksPanel, dateKey, isUrgentToday } from './Records'
 import { SettingsPage } from './Settings'
@@ -39,8 +39,7 @@ function App({ owner }: { owner: NonNullable<ReturnType<typeof loadOwner>> }) {
   const [taskId, setTaskId] = useState<string>()
   const [reminderId, setReminderId] = useState<string>()
   const [ruleText, setRuleText] = useState('')
-  const [draft, setDraft] = useState('')
-  const [exchanges, setExchanges] = useState<Exchange[]>([])
+  const [selectedQuestion, setSelectedQuestion] = useState('')
   const [conversation, setConversation] = useState<string | null>(null)
   const [chatBusy, setChatBusy] = useState(false)
   const [chatError, setChatError] = useState('')
@@ -83,30 +82,26 @@ function App({ owner }: { owner: NonNullable<ReturnType<typeof loadOwner>> }) {
   function openCall(id: string) { setTaskId(undefined); setReminderId(undefined); navigate('calls', id) }
   function askAbout(call: CallDetail) {
     const name = call.analysis?.caller_name?.text || call.caller_display || 'the caller'
-    setDraft('What did ' + name + ' request in call ' + call.call_id + '?')
+    setSelectedQuestion('What did ' + name + ' request in call ' + call.call_id + '?')
     navigate('assistant')
   }
   function resetChat() {
     chatRequest.current++
-    setConversation(null); setExchanges([]); setDraft(''); setChatError(''); setChatBusy(false)
+    setConversation(null); setSelectedQuestion(''); setChatError(''); setChatBusy(false)
   }
   async function sendChat(text: string, confirmationId?: string) {
     const query = text.trim()
     if (!query || chatBusy) return
     const attempt = ++chatRequest.current
-    setChatBusy(true); setChatError(''); setDraft('')
-    setExchanges(items => [...items, { text: query }])
+    setChatBusy(true); setChatError(''); setSelectedQuestion('')
     try {
       const reply = await api.chat(query, conversation, confirmationId)
       if (attempt !== chatRequest.current) return
       setConversation(reply.conversation_id)
-      setExchanges(items => [...items.slice(0, -1), { text: query, reply }])
       refresh()
       return reply
     } catch (error) {
       if (attempt !== chatRequest.current) return
-      setExchanges(items => items.slice(0, -1))
-      setDraft(query)
       setChatError(errorText(error))
     } finally { if (attempt === chatRequest.current) setChatBusy(false) }
   }
@@ -153,7 +148,7 @@ function App({ owner }: { owner: NonNullable<ReturnType<typeof loadOwner>> }) {
           <ReminderList items={reminders.data} error={reminders.error} timezone={timezone} open={setReminderId} />
         </div>}
         {tab === 'settings' && <SettingsPage api={api} version={version} refresh={refresh} timezone={timezone} initialRule={ruleText} />}
-        {tab === 'assistant' && <AssistantPage api={api} mode={status.data?.mode} timezone={timezone} ownerName={owner.name} version={version} exchanges={exchanges} draft={draft} setDraft={setDraft} send={sendChat} reset={resetChat} busy={chatBusy} error={chatError} openCall={openCall} openTask={setTaskId} openNotifications={() => navigate('notifications')} routeRules={text => { setRuleText(text); navigate('settings') }} />}
+        {tab === 'assistant' && <AssistantPage api={api} mode={status.data?.mode} selectedQuestion={selectedQuestion} send={sendChat} reset={resetChat} busy={chatBusy} error={chatError} routeRules={text => { setRuleText(text); navigate('settings') }} />}
       </main>
     </div>
     {simulator && <Simulator api={api} mode={status.data?.mode} close={() => setSimulator(false)} onFinish={refresh} onOpen={id => { setSimulator(false); openCall(id) }} />}
@@ -199,7 +194,7 @@ function Workspace() {
   const [owner, setOwner] = useState(loadOwner)
   return owner ? <App owner={owner} /> : <Onboarding onComplete={profile => {
     saveOwner(profile)
-    window.history.replaceState(null, '', '#calls')
+    if (!window.location.hash) window.history.replaceState(null, '', '#calls')
     setOwner(profile)
   }} />
 }

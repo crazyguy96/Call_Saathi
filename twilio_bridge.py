@@ -25,6 +25,7 @@ TERMINAL = {'completed', 'no-answer', 'busy', 'failed', 'canceled'}
 LIMIT = 512
 MEDIA_GRACE = 30
 REPEAT = 'I did not catch that. Could you repeat it?'
+DEFAULT_VOICE = 'Polly.Aditi'
 
 
 def sid(value, prefix):
@@ -40,6 +41,8 @@ class Config:
     ring: int
     limit: int
     validate: bool
+    voice: str
+    hindi_voice: str
 
     @classmethod
     def load(cls):
@@ -66,21 +69,27 @@ class Config:
             if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= maximum:
                 raise ValueError(f'{key} must be from 1 to {maximum}.')
             return int(value)
+        voice = os.getenv('TWILIO_VOICE', DEFAULT_VOICE).strip()
+        hindi_voice = os.getenv('TWILIO_VOICE_HI', voice).strip()
         return cls(account, secret, base.rstrip('/'), owner, integer('RING_SECONDS', '20', 600),
-                   integer('TWILIO_MAX_TURNS', '6', 50), flag == 'true')
+                   integer('TWILIO_MAX_TURNS', '6', 50), flag == 'true', voice, hindi_voice)
 
 
-def say(root, text, language=None):
+def say(root, text, language=None, config=None):
     lang = 'hi-IN' if (language or '').split('-')[0] == 'hi' else 'en-IN'
+    voice = (config.hindi_voice if lang == 'hi-IN' else config.voice) if config else DEFAULT_VOICE
+    attributes = {'language': lang}
+    if voice:
+        attributes['voice'] = voice
     # Remove disallowed XML characters even when a model returns control bytes.
-    ET.SubElement(root, 'Say', voice='Polly.Aditi', language=lang).text = re.sub(
+    ET.SubElement(root, 'Say', attributes).text = re.sub(
         r'[^\x09\x0a\x0d\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]', '', text)
 
 
-def goodbye(text=None, language=None):
+def goodbye(text=None, language=None, config=None):
     root = ET.Element('Response')
     if text:
-        say(root, text, language)
+        say(root, text, language, config)
     ET.SubElement(root, 'Hangup')
     return root
 
@@ -147,17 +156,20 @@ class Bridge:
     def url(self, n, event):
         return f'{self.cfg.base}/voice/turn?n={n}&event={event}'
 
+    def goodbye(self, text=None, language=None):
+        return goodbye(text, language, self.cfg)
+
     def prompt(self, line, text, language=None):
         root = ET.Element('Response')
         if not line.consent:
             gather = ET.SubElement(root, 'Gather', input='dtmf speech', numDigits='1', language='en-IN',
                                    action=self.url(line.number, 'consent'), method='POST',
                                    actionOnEmptyResult='true', timeout='5', speechTimeout='auto')
-            say(gather, text, language)
+            say(gather, text, language, self.cfg)
             say(gather, 'Twilio records each message temporarily for transcription. '
-                        'Press 1 or say yes to agree. Press 2 or say no to decline.')
+                        'Press 1 or say yes to agree. Press 2 or say no to decline.', config=self.cfg)
         else:
-            say(root, text, language)
+            say(root, text, language, self.cfg)
             ET.SubElement(root, 'Record', action=self.url(line.number, 'record'), method='POST',
                           recordingStatusCallback=self.url(line.number, 'media'),
                           recordingStatusCallbackMethod='POST', recordingStatusCallbackEvent='completed absent',
@@ -258,11 +270,7 @@ class Bridge:
             result.raise_for_status()
             data = result.json()
             log.info('voice reply call=%s ms=%d', key, (monotonic() - tick) * 1000)
-            spoken = data['text']
-            if data['consent'] and not line.consent:
-                spoken += (' कृपया अपना नाम और कॉल का कारण बताइए।' if (data['language'] or '').startswith('hi')
-                           else ' Please tell me your name and the reason for your call.')
-            return spoken, data['language'], data['consent'], data['closed']
+            return data['text'], data['language'], data['consent'], data['closed']
         except Exception as exc:
             log.warning('voice turn failed call=%s type=%s', key, type(exc).__name__)
             return 'Sorry, something went wrong. Goodbye.', None, line.consent, True
@@ -279,7 +287,7 @@ class Bridge:
                 await self.delete(recording)
             if line and n == line.last_number and not ready and not line.ended:
                 return line.last_xml
-            return ET.Element('Response') if ready else goodbye('Goodbye.')
+            return ET.Element('Response') if ready else self.goodbye('Goodbye.')
         if event not in ({'media', 'record', 'poll'} if line.consent else {'consent', 'poll'}):
             raise ValueError('Unexpected turn type.')
         if ready:
@@ -294,9 +302,9 @@ class Bridge:
             line.media = recording or None
             line.worker = self.job(self.process(key, line, recording, text))
         if ready or line.ended:
-            return ET.Element('Response') if ready else goodbye()
+            return ET.Element('Response') if ready else self.goodbye()
         if not line.worker:
-            return goodbye('Goodbye.')
+            return self.goodbye('Goodbye.')
         worker = line.worker
         # Slow providers continue once in the background while Twilio polls.
         done, _ = await asyncio.wait({worker}, timeout=4)
@@ -309,7 +317,7 @@ class Bridge:
             return root
         spoken, language, line.consent, closed = worker.result()
         if closed or n >= self.cfg.limit:
-            root = goodbye(spoken if closed else spoken + ' Goodbye.', language)
+            root = self.goodbye(spoken if closed else spoken + ' Goodbye.', language)
             self.finish(key, line)
         else:
             line.number += 1
@@ -352,11 +360,11 @@ class Bridge:
             if path == '/voice/turn':
                 return reply(await self.turn(request, form, key, line))
             if key in self.closed or (line and line.ended):
-                return reply(goodbye())
+                return reply(self.goodbye())
             if path == '/voice/incoming':
                 target = form.get('To', '')
                 if not PHONE.fullmatch(target) or target == self.cfg.owner:
-                    return reply(goodbye('This phone line is unavailable. Goodbye.'))
+                    return reply(self.goodbye('This phone line is unavailable. Goodbye.'))
                 root = ET.Element('Response')
                 dial = ET.SubElement(root, 'Dial', callerId=target, timeout=str(self.cfg.ring),
                                      action=self.cfg.base + '/voice/after-dial', method='POST')
@@ -366,19 +374,19 @@ class Bridge:
             if status not in {'no-answer', 'busy', 'failed', 'canceled'}:
                 if not line:
                     self.mark_closed(key)
-                return reply(goodbye())
+                return reply(self.goodbye())
             if not line:
                 if len(self.lines) >= LIMIT:
-                    return reply(goodbye('The line is busy. Please call again.'))
+                    return reply(self.goodbye('The line is busy. Please call again.'))
                 caller = form.get('From', '')
                 label = 'Phone caller' + (' •••• ' + caller[-4:] if PHONE.fullmatch(caller) else '')
                 db = request.app.state.store
                 route = 'ai_handle' if db.rules()['default_route'] == 'ai_handle' else 'take_message'
                 start = self.start_ai(request, db, label, route)
                 line = self.lines[key] = Line(start.call_id, start.call_token, start.greeting)
-            return reply(self.prompt(line, line.greeting) if line.number == 1 else goodbye())
+            return reply(self.prompt(line, line.greeting) if line.number == 1 else self.goodbye())
         except Exception as exc:
             log.warning('voice webhook failed call=%s type=%s', key, type(exc).__name__)
             if key in self.lines:
                 self.finish(key, self.lines[key])
-            return reply(goodbye('Sorry, something went wrong. Goodbye.'))
+            return reply(self.goodbye('Sorry, something went wrong. Goodbye.'))

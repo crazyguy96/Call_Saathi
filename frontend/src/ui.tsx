@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, LoaderCircle, Square, Volume2, X } from 'lucide-react'
+import { AlertCircle, LoaderCircle, X } from 'lucide-react'
 import { errorText, type Priority } from './api'
 
 export function useResource<T>(read: (signal: AbortSignal) => Promise<T>, refresh: number, poll = 0) {
@@ -53,91 +53,124 @@ export function Dialog({ title, children, close, locked = false }: {
   </dialog>
 }
 
-export function useSpeech(preferredVoiceURI = '') {
+function spokenLanguage(text: string, language: string | null, fallback: string) {
+  const declared = language?.toLowerCase().split('-')[0]
+  if (declared && declared !== 'mixed') return declared
+  const scriptLanguage = [
+    [/\p{Script=Devanagari}/u, 'hi'],
+    [/\p{Script=Bengali}/u, 'bn'],
+    [/\p{Script=Gujarati}/u, 'gu'],
+    [/\p{Script=Gurmukhi}/u, 'pa'],
+    [/\p{Script=Oriya}/u, 'or'],
+    [/\p{Script=Tamil}/u, 'ta'],
+    [/\p{Script=Telugu}/u, 'te'],
+    [/\p{Script=Kannada}/u, 'kn'],
+    [/\p{Script=Malayalam}/u, 'ml'],
+    [/\p{Script=Arabic}/u, 'ur'],
+  ] as const
+  const suggested = fallback.toLowerCase().split('-')[0]
+  if (suggested !== 'mixed' && suggested !== 'en') return suggested
+  return scriptLanguage.find(([script]) => script.test(text))?.[1] ?? 'en'
+}
+
+export function useSpeech() {
   const [speaking, setSpeaking] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [speechError, setSpeechError] = useState('')
-  const utterance = useRef<SpeechSynthesisUtterance | null>(null)
   const playbackTimer = useRef<number>()
-  const available = typeof window.speechSynthesis !== 'undefined'
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
-  useEffect(() => {
+  const available = typeof window.AudioContext === 'function'
+  const context = useRef<AudioContext | null>(null)
+  const playback = useRef<{ controller: AbortController; source?: AudioBufferSourceNode } | null>(null)
+
+  function prepare() {
     if (!available) return
-    const loadVoices = () => setVoices(speechSynthesis.getVoices())
-    loadVoices()
-    speechSynthesis.addEventListener('voiceschanged', loadVoices)
-    return () => speechSynthesis.removeEventListener('voiceschanged', loadVoices)
-  }, [available])
-  function stop() {
+    try {
+      context.current ??= new AudioContext()
+      void context.current.resume().catch(() => {})
+      return context.current
+    } catch {
+      // Text remains available when the device cannot open audio.
+    }
+  }
+  function release() {
     window.clearTimeout(playbackTimer.current)
-    utterance.current = null
-    if (available) window.speechSynthesis.cancel()
+    const active = playback.current
+    playback.current = null
+    active?.controller.abort()
+    active?.source?.stop()
+    active?.source?.disconnect()
+  }
+  function stop() {
+    release()
     setSpeaking(false)
     setPlaying(false)
   }
-  function speak(text: string, language: string | null, fallback = 'en-IN', onFinished?: () => void) {
-    if (!available) return
+  function speak(text: string, language: string | null, fallback = 'en-IN', complete?: (played: boolean) => void) {
     stop()
     setSpeechError('')
-    const lang = language && language !== 'mixed' ? language : fallback === 'mixed' ? 'hi-IN' : fallback
-    const reply = new SpeechSynthesisUtterance(text)
-    const installed = speechSynthesis.getVoices()
-    const base = lang.toLowerCase().split('-')[0]
-    const preferred = installed.find(voice => voice.voiceURI === preferredVoiceURI && voice.lang.toLowerCase().split('-')[0] === base)
-    reply.voice = preferred ?? installed.find(voice => voice.lang.toLowerCase() === lang.toLowerCase()) ??
-      installed.find(voice => voice.lang.toLowerCase().split('-')[0] === base) ?? null
-    reply.lang = reply.voice?.lang ?? lang
-    reply.onstart = () => {
-      if (utterance.current !== reply) return
-      window.clearTimeout(playbackTimer.current)
-      setPlaying(true)
+    prepare()
+    const audio = context.current
+    if (!audio) {
+      setSpeechError('Voice playback is unavailable on this device.')
+      complete?.(false)
+      return
     }
-    reply.onend = () => {
-      if (utterance.current !== reply) return
-      window.clearTimeout(playbackTimer.current)
-      utterance.current = null
-      setSpeaking(false)
-      setPlaying(false)
-      onFinished?.()
-    }
-    reply.onerror = event => {
-      if (utterance.current !== reply) return
-      window.clearTimeout(playbackTimer.current)
-      utterance.current = null
-      setSpeaking(false)
-      setPlaying(false)
-      if (event.error !== 'canceled' && event.error !== 'interrupted') setSpeechError('Voice playback is unavailable. You can read the reply here.')
-    }
-    utterance.current = reply
+
+    const lang = spokenLanguage(text, language, fallback)
+    const active: { controller: AbortController; source?: AudioBufferSourceNode } = { controller: new AbortController() }
+    playback.current = active
     setSpeaking(true)
-    playbackTimer.current = window.setTimeout(() => {
-      if (utterance.current !== reply) return
+    function fail() {
+      if (playback.current !== active) return
       stop()
-      setSpeechError('Voice playback could not start. Try replaying the reply.')
-    }, 8000)
-    speechSynthesis.speak(reply)
+      setSpeechError('The Heart voice could not play this reply. Try replaying it.')
+      complete?.(false)
+    }
+    playbackTimer.current = window.setTimeout(fail, 45000)
+
+    void (async () => {
+      try {
+        const response = await fetch('/api/local-speech', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, language: lang }),
+          signal: active.controller.signal,
+        })
+        if (!response.ok) throw new Error('Speech unavailable')
+        const buffer = await audio.decodeAudioData(await response.arrayBuffer())
+        await audio.resume()
+        if (playback.current !== active) return
+        const source = audio.createBufferSource()
+        source.buffer = buffer
+        source.connect(audio.destination)
+        source.onended = () => {
+          source.disconnect()
+          if (playback.current !== active) return
+          playback.current = null
+          setSpeaking(false)
+          setPlaying(false)
+          complete?.(true)
+        }
+        source.start()
+        active.source = source
+        window.clearTimeout(playbackTimer.current)
+        setPlaying(true)
+      } catch {
+        fail()
+      }
+    })()
   }
   useEffect(() => () => {
-    window.clearTimeout(playbackTimer.current)
-    if (utterance.current && available) {
-      utterance.current = null
-      speechSynthesis.cancel()
-    }
-  }, [available])
-  return { speak, stop, speaking, playing, available, speechError, voices }
+    release()
+    void context.current?.close().catch(() => {})
+    context.current = null
+  }, [])
+  return { speak, prepare, stop, speaking, playing, available, speechError }
 }
-export function SpeechControls({ speech, text, language, disabled, fallback }: {
-  speech: ReturnType<typeof useSpeech>; text: string; language: string | null; disabled?: boolean; fallback?: string
-}) {
-  if (!speech.available) return null
-  return speech.speaking
-    ? <button type="button" className="secondary" onClick={speech.stop}><Square size={15} /> Stop voice</button>
-    : <button type="button" className="secondary" disabled={disabled} onClick={() => speech.speak(text, language, fallback)}><Volume2 size={17} /> Replay reply</button>
-}
-
 const formats = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4']
-export function useRecorder() {
+export function useRecorder(keepMicrophone = false) {
   const active = useRef<{ recorder: MediaRecorder; stream: MediaStream } | null>(null)
+  const microphone = useRef<MediaStream | null>(null)
   const pending = useRef(0)
   const [recording, setRecording] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -147,10 +180,15 @@ export function useRecorder() {
     const recorder = active.current?.recorder
     if (recorder?.state === 'recording') recorder.stop()
   }
-  const cancel = () => {
+  const release = () => {
     pending.current++
-    active.current?.stream.getTracks().forEach(track => track.stop())
+    const stream = microphone.current ?? active.current?.stream
+    microphone.current = null
     active.current = null
+    stream?.getTracks().forEach(track => track.stop())
+  }
+  const cancel = () => {
+    release()
     setRecording(false)
     setStarting(false)
     setError('')
@@ -165,15 +203,11 @@ export function useRecorder() {
     }, 250)
     return () => window.clearInterval(interval)
   }, [recording])
-  useEffect(() => () => {
-    pending.current++
-    active.current?.stream.getTracks().forEach(track => track.stop())
-    active.current = null
-  }, [])
+  useEffect(() => release, [])
 
   async function start(complete: (blob: Blob) => void) {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setError('Microphone capture is unavailable here. Type your reply instead.')
+      setError('Microphone capture is unavailable in this browser.')
       return
     }
     if (active.current || starting) return
@@ -184,14 +218,20 @@ export function useRecorder() {
     try {
       const mimeType = formats.find(type => MediaRecorder.isTypeSupported(type))
       if (!mimeType) throw new Error('This browser cannot record a supported audio format.')
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      stream = microphone.current?.active ? microphone.current
+        : await navigator.mediaDevices.getUserMedia({ audio: {
+          echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+        } })
       if (attempt !== pending.current) { stream.getTracks().forEach(track => track.stop()); return }
+      if (keepMicrophone) microphone.current = stream
+      stream.getAudioTracks().forEach(track => { track.enabled = true })
       const recorder = new MediaRecorder(stream, { mimeType })
       const capture = { recorder, stream }
       const chunks: Blob[] = []
       const finish = () => {
-        capture.stream.getTracks().forEach(track => track.stop())
         if (attempt !== pending.current || active.current !== capture) return false
+        if (keepMicrophone) capture.stream.getAudioTracks().forEach(track => { track.enabled = false })
+        else capture.stream.getTracks().forEach(track => track.stop())
         active.current = null
         setRecording(false)
         return true
@@ -201,9 +241,9 @@ export function useRecorder() {
         if (!finish()) return
         const clip = new Blob(chunks, { type: recorder.mimeType })
         if (clip.size) complete(clip)
-        else setError('No audio was captured. Try again or type your reply.')
+        else setError('No audio was captured. Try again.')
       }
-      recorder.onerror = () => { if (finish()) setError('Recording failed. Try again or type your reply.') }
+      recorder.onerror = () => { if (finish()) setError('Recording failed. Try again.') }
       active.current = capture
       recorder.start()
       setDuration(0)
@@ -212,8 +252,9 @@ export function useRecorder() {
       stream?.getTracks().forEach(track => track.stop())
       if (attempt !== pending.current) return
       active.current = null
+      microphone.current = null
       setError(error instanceof DOMException && error.name === 'NotAllowedError'
-        ? 'Microphone permission was denied. You can still type.' : errorText(error))
+        ? 'Microphone permission was denied. Allow access and try again.' : errorText(error))
     } finally { if (attempt === pending.current) setStarting(false) }
   }
 

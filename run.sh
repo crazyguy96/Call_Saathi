@@ -4,10 +4,10 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$root"
 
-mode=${1:-demo}
+mode=${1:-live}
 case "$mode:$#" in
-    demo:0|demo:1) default_api=8000; default_web=3000 ;;
-    live:1)
+    demo:1) default_api=8001; default_web=3001 ;;
+    live:0|live:1)
         if [ ! -f .env ]; then
             printf 'Live mode needs a private .env. See README.md.\n' >&2
             exit 1
@@ -15,7 +15,7 @@ case "$mode:$#" in
         set -a
         . ./.env
         set +a
-        default_api=8001; default_web=3001
+        default_api=8000; default_web=3000
         ;;
     *) printf 'Usage: %s [demo|live]\n' "$0" >&2; exit 2 ;;
 esac
@@ -66,7 +66,7 @@ if ! cmp -s requirements.txt "$state/demo-requirements.txt"; then
 fi
 if [ ! -x frontend/node_modules/.bin/vite ] ||
     ! cmp -s frontend/package-lock.json "$state/demo-package-lock.json"; then
-    npm --prefix frontend ci
+    (cd frontend && npm ci)
     cp frontend/package-lock.json "$state/demo-package-lock.json"
 fi
 
@@ -81,7 +81,7 @@ else
     export CALLSAATHI_DB_PATH="${CALLSAATHI_DB_PATH:-$state/live.sqlite3}"
 fi
 export CALLSAATHI_API_TARGET="http://127.0.0.1:$api_port"
-npm --prefix frontend run build
+(cd frontend && npm run build)
 
 api_pid=
 web_pid=

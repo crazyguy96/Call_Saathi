@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient
 from api import DEMO_TOKEN, create_app
 from audio import MAX_AUDIO_BYTES, SAMPLE_RATE, GroqWhisper, Transcript, parse_transcription, wav_bytes
 from deadlines import IST
-from demo import QUOTE_TEXT, VOICE_SAMPLE, seed_demo_history
+from demo import QUOTE_TEXT, VOICE_SAMPLE
 from llm_client import LLMError
 from storage import Store, time_string
 from test_post_call import DEVANAGARI, ROMAN, mock_provider, recap
@@ -335,17 +335,21 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(reminder['due_at']).strftime('%H:%M'), '04:30')
 
     def test_mocked_live_assistant_reads_data_and_completes_one_task(self):
-        provider = mock_provider(CONSENT, DIALOGUE, recap(DEVANAGARI, '१००', 'यूनिट', 'कल शाम तक'),
-                                 {'action': 'tasks', 'language': 'hi-IN', 'query': 'quotation'},
-                                 {'action': 'complete_task', 'language': 'hi-IN', 'use_context': True})
+        provider = mock_provider(CONSENT, DIALOGUE, recap(DEVANAGARI, '१००', 'यूनिट', 'कल शाम तक'))
         client = self.connect(provider)
         call_id, caller = self.fill(client, DEVANAGARI)
         self.end(client, call_id, caller)
+        task_id = Store(self.database).tasks('pending', query='quotation')[0]['task_id']
+        provider.chat_json.side_effect = (
+            {'action': 'tasks', 'language': 'hi-IN', 'query': 'quotation'},
+            {'reply': 'कोटेशन भेजना बाकी है।', 'call_ids': [call_id], 'task_ids': [task_id]},
+            {'action': 'complete_task', 'language': 'hi-IN', 'use_context': True},
+        )
         listing = self.chat(client, 'कौन से काम बाकी हैं?')
         self.assertEqual(listing['mode'], 'live')
         self.assertEqual(listing['language'], 'hi-IN')
         self.assertEqual(listing['related_call_ids'], [call_id])
-        task_id, = listing['related_task_ids']
+        self.assertEqual(listing['related_task_ids'], [task_id])
         preview = self.chat(client, 'वह काम पूरा कर दो', listing['conversation_id'])
         self.assertTrue(preview['pending_confirmation_id'])
         self.assertEqual(self.checked(client.get('/api/tasks?status=completed', headers=OWNER))['items'], [])
@@ -360,13 +364,16 @@ class ApiTests(unittest.TestCase):
 
     def test_live_planned_reminder_links_to_previous_task(self):
         due = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-        provider = mock_provider(CONSENT, DIALOGUE, recap(ROMAN),
-                                 {'action': 'briefing'},
-                                 {'action': 'create_reminder', 'title': 'Send the quotation',
-                                  'use_context': True, 'due_at': due})
+        provider = mock_provider(CONSENT, DIALOGUE, recap(ROMAN))
         client = self.connect(provider)
         call_id, caller = self.fill(client)
         self.end(client, call_id, caller)
+        task_ids = [task['task_id'] for task in Store(self.database).tasks('pending', call_id=call_id)]
+        provider.chat_json.side_effect = (
+            {'action': 'briefing'},
+            {'reply': 'A caller requested delivery and a quotation.', 'call_ids': [call_id], 'task_ids': task_ids},
+            {'action': 'create_reminder', 'title': 'Send the quotation', 'use_context': True, 'due_at': due},
+        )
         briefing = self.chat(client, 'What did I miss?')
         preview = self.chat(client, 'Remind me tomorrow at 10 AM to send the quotation',
                             briefing['conversation_id'])
@@ -403,19 +410,58 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.checked(client.get('/api/reminders', headers=OWNER))['items'], [])
 
     def test_live_overview_returns_saved_calls_and_pending_tasks(self):
-        provider = mock_provider(CONSENT, DIALOGUE, recap(ROMAN), {'action': 'overview'})
+        provider = mock_provider(CONSENT, DIALOGUE, recap(ROMAN))
         client = self.connect(provider)
         call_id, caller = self.fill(client)
         self.end(client, call_id, caller)
         self.checked(client.patch(f'/api/calls/{call_id}', headers=OWNER, json={'reviewed': True}))
 
-        result = self.chat(client, 'tell me everythung i need to kno')
+        task_ids = [task['task_id'] for task in Store(self.database).tasks('pending', call_id=call_id)]
+        synthesis = 'A caller needs a delivery and a quotation. Both follow-ups are still open.'
+        for question in ('Give me a summary of everything.', 'Anything important I should catch up on?'):
+            provider.chat_json.side_effect = (
+                {'action': 'overview'},
+                {'reply': synthesis, 'call_ids': [call_id], 'task_ids': task_ids},
+            )
+            result = self.chat(client, question)
 
-        self.assertEqual(result['mode'], 'live')
+            self.assertEqual(result['mode'], 'live')
+            self.assertEqual(result['text'], synthesis)
+            self.assertEqual(result['related_call_ids'], [call_id])
+            self.assertEqual(result['related_task_ids'], task_ids)
+            records = json.loads(provider.chat_json.call_args.args[0][1]['content'])['records']
+            self.assertEqual(records['call_totals']['saved'], 1)
+
+    def test_demo_workspace_summary_includes_reminders_and_notifications(self):
+        client = self.connect()
+        call_id, caller = self.fill(client)
+        self.end(client, call_id, caller)
+        due = (datetime.now(IST) + timedelta(days=1)).isoformat()
+        Store(self.database).create_reminder('Review tomorrow’s quotation', due, call_id, None)
+
+        result = self.chat(client, 'Give me a summary of everything.')
+
+        self.assertEqual(result['mode'], 'scripted_demo')
         self.assertEqual(result['related_call_ids'], [call_id])
-        self.assertIn('Recent calls:', result['text'])
-        self.assertIn('Pending tasks:', result['text'])
-        self.assertTrue(result['related_task_ids'])
+        self.assertIn('Scheduled reminders: 1.', result['text'])
+        self.assertIn('Unread notifications: 1.', result['text'])
+        self.assertIn('Review tomorrow’s quotation', result['text'])
+
+    def test_live_workspace_all_supplies_app_records_for_a_cross_dataset_question(self):
+        provider = mock_provider({'action': 'workspace', 'source': 'all'},
+                                 {'reply': 'The workspace has one saved call.'})
+        client = self.connect(provider)
+        Store(self.database).save_call('call_sample', 'Fictional caller', time_string(),
+                                       [{'role': 'user', 'content': 'I need a quote.',
+                                         'turn_index': 3}], 'skipped')
+
+        self.chat(client, 'Compare today’s calls with my saved contacts and routing settings.')
+
+        records = json.loads(provider.chat_json.call_args.args[0][1]['content'])['records']
+        self.assertEqual(records['call_totals']['saved'], 1)
+        self.assertIn('I need a quote.', records['calls'][0]['transcript'])
+        self.assertTrue({'tasks', 'reminders', 'inbox', 'contacts', 'profile',
+                         'preferences', 'routing_rules'}.issubset(records))
 
     def test_call_count_uses_india_day_and_distinguishes_repeat_callers(self):
         client = self.connect()
@@ -454,13 +500,13 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload['records']['recording_transcript'], HINGLISH_AUDIO_TEXT)
 
     def test_named_caller_reason_uses_only_that_callers_calls_on_the_requested_day(self):
-        provider = mock_provider({
+        now = datetime.now(IST)
+        provider = mock_provider({'action': 'call_reason', 'query': 'Rahul', 'day': now.date().isoformat()}, {
             'reply': 'Rahul requested 12 boxes by 3 PM tomorrow and asked for a quotation.',
             'call_ids': ['call_rahul_today'],
         })
         client = self.connect(provider)
         store = Store(self.database)
-        now = datetime.now(IST)
         for key, caller, when, words in (
             ('rahul_today', 'Rahul (Demo Customer)', now, 'I need 12 boxes by 3 PM tomorrow and a quotation.'),
             ('rahul_yesterday', 'Rahul (Demo Customer)', now - timedelta(days=1), 'Please send a catalog.'),
@@ -478,16 +524,26 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(data['requested_day'], now.date().isoformat())
         self.assertEqual([row['call_id'] for row in data['records']['calls']], ['call_rahul_today'])
 
-    def test_structured_delivery_reason_is_condensed_without_calling_the_provider(self):
-        provider = mock_provider()
+    def test_live_caller_list_uses_the_requested_day_and_can_ask_for_clarification(self):
+        now = datetime.now(IST)
+        provider = mock_provider(
+            {'action': 'find_calls', 'day': now.date().isoformat()},
+            {'reply': 'Asha and Vikram called today.', 'call_ids': ['call_asha', 'call_vikram']},
+            {'action': 'help', 'reply': 'Do you mean a particular call or a pending task?'},
+        )
         client = self.connect(provider)
-        seed_demo_history(Store(self.database))
+        store = Store(self.database)
+        store.save_call('call_asha', 'Asha (Demo Customer)', time_string(now), [], 'skipped')
+        store.save_call('call_vikram', 'Vikram', time_string(now), [], 'skipped')
+        store.save_call('call_yesterday', 'Neha', time_string(now - timedelta(days=1)), [], 'skipped')
 
-        result = self.chat(client, 'What did Rahul call about today?')
-
-        self.assertEqual(result['text'], 'Rahul asked for delivery of 100 units by tomorrow evening and requested a quotation.')
-        self.assertEqual(result['related_call_ids'], ['call_demo_sample'])
-        provider.chat_json.assert_not_called()
+        result = self.chat(client, 'Who called me today?')
+        self.assertEqual(result['text'], 'Asha and Vikram called today.')
+        records = json.loads(provider.chat_json.call_args.args[0][1]['content'])['records']
+        self.assertEqual({call['caller'] for call in records['calls']}, {'Asha', 'Vikram'})
+        self.assertEqual(records['call_totals']['saved'], 2)
+        followup = self.chat(client, 'What about that thing?', result['conversation_id'])
+        self.assertEqual(followup['text'], 'Do you mean a particular call or a pending task?')
 
     def test_workspace_records_cannot_request_a_write_via_model_output(self):
         provider = mock_provider({'action': 'workspace', 'source': 'calls', 'latest': True},
@@ -517,6 +573,15 @@ class ApiTests(unittest.TestCase):
         request = json.loads(provider.chat_json.call_args.args[0][1]['content'])
         self.assertEqual(request['recent_chat'][0]['assistant'], first['text'])
 
+    def test_live_assistant_returns_a_regional_language_for_speech(self):
+        provider = mock_provider({'action': 'answer', 'language': 'ta',
+                                 'reply': 'வணக்கம், உங்களுக்கு எப்படி உதவலாம்?'})
+
+        result = self.chat(self.connect(provider), 'தமிழில் பதில் சொல்லுங்கள்.')
+
+        self.assertEqual(result['language'], 'ta-IN')
+        self.assertIn('வணக்கம்', result['text'])
+
     def test_assistant_fails_safely_on_bad_provider_output(self):
         provider = mock_provider({'action': 'delete_call', 'secret': 'provider-private'},
                                  {'action': 'create_reminder', 'call_id': 'call_unfounded',
@@ -530,14 +595,19 @@ class ApiTests(unittest.TestCase):
 
     def test_assistant_requires_owner_and_ambiguity_does_not_update_tasks(self):
         provider = mock_provider(CONSENT, DIALOGUE, recap(ROMAN),
-                                 CONSENT, DIALOGUE, recap(ROMAN), {'action': 'tasks'},
-                                 {'action': 'complete_task', 'use_context': True})
+                                 CONSENT, DIALOGUE, recap(ROMAN))
         client = self.connect(provider)
         for _ in range(2):
             call_id, caller = self.fill(client)
             self.end(client, call_id, caller)
         self.chat(client, 'What tasks are there?', status=403, headers=caller)
         self.chat(client, 'What tasks are there?', 'unknown', status=404)
+        provider.chat_json.side_effect = (
+            {'action': 'tasks'},
+            {'reply': 'Four tasks are pending.',
+             'task_ids': [task['task_id'] for task in Store(self.database).tasks('pending')]},
+            {'action': 'complete_task', 'use_context': True},
+        )
         tasks = self.chat(client, 'What tasks are pending?')
         self.assertEqual(len(tasks['related_task_ids']), 4)
         response = self.chat(client, 'Mark that task complete', tasks['conversation_id'])
@@ -569,16 +639,21 @@ class ApiTests(unittest.TestCase):
         urgent = dict(recap(ROMAN), urgency={'level': 'high', 'reason': 'Time-sensitive request',
                                             'evidence': support},
                       callback={'requested': True, 'details': None, 'evidence': support})
-        provider = mock_provider(CONSENT, DIALOGUE, urgent, CONSENT, DIALOGUE, recap(ROMAN),
-                                 {'action': 'urgent'}, {'action': 'callbacks'})
+        provider = mock_provider(CONSENT, DIALOGUE, urgent, CONSENT, DIALOGUE, recap(ROMAN))
         client = self.connect(provider)
         urgent_id, token = self.fill(client, urgent_text)
         self.end(client, urgent_id, token)
         other_id, token = self.fill(client)
         self.end(client, other_id, token)
+        provider.chat_json.side_effect = (
+            {'action': 'urgent'}, {'reply': 'One caller needs an urgent callback.', 'call_ids': [urgent_id]},
+            {'action': 'callbacks'}, {'reply': 'One caller asked for a callback.', 'call_ids': [urgent_id]},
+        )
         for message in ('Is anything urgent?', 'Who needs a callback?'):
             response = self.chat(client, message)
             self.assertEqual(response['related_call_ids'], [urgent_id])
+            records = json.loads(provider.chat_json.call_args.args[0][1]['content'])['records']
+            self.assertEqual([call['call_id'] for call in records['calls']], [urgent_id])
 
     def test_automatic_and_manual_triggers_can_race_without_duplicates(self):
         client = self.connect()
@@ -1091,11 +1166,15 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((consent['mode'], consent['language']), ('scripted_demo', 'en-IN'))
         message = ('My name is Rahul Sharma. I need 100 units of steel sheets by tomorrow evening. '
                    'Please ask the owner to send me a quotation.')
-        for _ in range(2):
-            reply = self.say(client, call_id, caller, message)
-            self.assertEqual(reply['language'], 'en-IN')
-            self.assertIn('Rahul Sharma', reply['text'])
-            self.assertNotIn('your name', reply['text'].casefold())
+        reply = self.say(client, call_id, caller, message)
+        self.assertEqual(reply['language'], 'en-IN')
+        self.assertIn('Rahul Sharma', reply['text'])
+        self.assertNotIn('your name', reply['text'].casefold())
+        self.assertIn('anything else', reply['text'].casefold())
+        self.assertFalse(reply['closed'])
+        final = self.say(client, call_id, caller, 'No, thanks.')
+        self.assertEqual(final['text'], 'Thank you for calling. Goodbye!')
+        self.assertTrue(final['closed'])
         self.assertEqual(self.end(client, call_id, caller)['analysis_status'], 'ready')
 
         saved = self.detail(client, call_id)
@@ -1138,6 +1217,42 @@ class ApiTests(unittest.TestCase):
         answer = self.chat(client, 'What did Rahul Sharma request in his latest call?')
         self.assertIn('steel sheets', answer['text'])
         self.assertEqual(answer['related_call_ids'], [call_id])
+
+    def test_scripted_call_saves_a_bare_name_and_closes_after_one_follow_up(self):
+        client = self.connect()
+        for consent, name, final_question, replies in (
+            ('Yes', 'Jatin Mehra', 'anything else', ['Please call me back tomorrow.']),
+            ('Yes', 'Asha', 'anything else', ['Yes', 'Please call me back tomorrow.']),
+            ('हाँ', 'राहुल शर्मा', 'कुछ और', ['नहीं']),
+        ):
+            with self.subTest(name=name):
+                call_id, caller = self.start(client)
+                self.say(client, call_id, caller, consent)
+                question = self.say(client, call_id, caller, 'The loading bay door is stuck.')
+                self.assertFalse(question['closed'])
+                follow_up = self.say(client, call_id, caller, name)
+                self.assertIn(final_question, follow_up['text'].casefold())
+                self.assertFalse(follow_up['closed'])
+                for index, text in enumerate(replies):
+                    reply = self.say(client, call_id, caller, text)
+                    self.assertEqual(reply['closed'], index == len(replies) - 1)
+                    self.assertNotIn(final_question, reply['text'].casefold())
+                self.assertEqual(self.end(client, call_id, caller)['analysis_status'], 'ready')
+                detail = self.detail(client, call_id)
+                self.assertEqual(detail['analysis']['caller_name']['text'], name)
+                self.assertIn(replies[-1], [turn['content'] for turn in detail['transcript']])
+                if replies[-1].startswith('Please call'):
+                    self.assertTrue(detail['analysis']['callback']['requested'])
+
+    def test_scripted_consent_asks_for_a_caller_name_and_message(self):
+        client = self.connect()
+        call_id, caller = self.start(client)
+        first = self.say(client, call_id, caller, 'Yes')
+        self.assertEqual(first['text'], 'Thanks. Who’s calling, and what would you like me to pass along?')
+        self.assertIn('What message would you like to leave?', self.say(client, call_id, caller, 'Asha')['text'])
+        self.assertIn('anything else', self.say(client, call_id, caller, 'Please call me back tomorrow.')['text'])
+        self.end(client, call_id, caller)
+        self.assertEqual(self.detail(client, call_id)['analysis']['caller_name']['text'], 'Asha')
 
     def test_pitch_deck_hinglish_call_retains_quantity_and_separate_deadlines(self):
         client = self.connect()

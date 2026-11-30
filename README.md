@@ -12,11 +12,23 @@ Use Python 3.14, Node.js 24, npm, and curl. From this directory:
 ./run.sh live
 ```
 
-Open [CallSaathi Live AI](http://127.0.0.1:3001/#assistant). The launcher builds the frontend, starts the API, and waits for the frontend proxy to reach it. If prompted, enter the private `CALLSAATHI_OWNER_TOKEN` under **Owner access**. Press Ctrl+C in the launcher terminal to stop both services.
+Open [CallSaathi Live AI](http://127.0.0.1:3000/#assistant). The launcher builds the frontend, starts the API, and waits for the frontend proxy to reach it. If prompted, enter the private `CALLSAATHI_OWNER_TOKEN` under **Owner access**. Press Ctrl+C in the launcher terminal to stop both services.
 
-The existing private `.env` and SQLite history stay local. For a fresh setup, copy [.env.example](.env.example) to `.env` and set `CALLSAATHI_MODE=live`, `GROQ_API_KEY`, and a private `CALLSAATHI_OWNER_TOKEN` of at least 32 characters. Use `CALLSAATHI_PORT=8001` and `CALLSAATHI_FRONTEND_PORT=3001` to match the live URLs above. Use `CALLSAATHI_DB_PATH=data/live.sqlite3` to keep the live workspace database separate. Keep `.env` out of Git and shared copies.
+The existing private `.env` and SQLite history stay local. For a fresh setup, copy [.env.example](.env.example) to `.env` and set `CALLSAATHI_MODE=live`, `GROQ_API_KEY`, and a private `CALLSAATHI_OWNER_TOKEN` of at least 32 characters. Use `CALLSAATHI_PORT=8000` and `CALLSAATHI_FRONTEND_PORT=3000` to match the live URLs above. Use `CALLSAATHI_DB_PATH=data/live.sqlite3` to keep the live workspace database separate. Keep `.env` out of Git and shared copies.
 
-For the key-free version, run `./run.sh demo` and open [port 3000](http://127.0.0.1:3000). It uses `data/demo.sqlite3` for its own sample history. The launcher installs dependencies when needed. Both modes accept port overrides, and live mode reads its configured ports from `.env`.
+For the key-free version, run `./run.sh demo` and open [port 3001](http://127.0.0.1:3001). It uses `data/demo.sqlite3` for its own sample history. The launcher installs dependencies when needed. Both modes accept port overrides, and live mode reads its configured ports from `.env`.
+
+The native website uses one voice in the assistant and call simulator. English uses Kokoro **Heart**. Other languages use a local OmniVoice model conditioned on the included synthetic Heart sample. If audio playback fails, the assistant offers to replay the spoken reply. The static Docker frontend does not host the local voice runtime.
+
+The call simulator and assistant are voice-only. The microphone opens after each spoken reply and sends the next turn when the speaker pauses. After consent, the receptionist asks who is calling and what they want passed along. The owner can open the saved recap after a simulated call.
+
+On a fresh Apple Silicon installation, prepare multilingual audio once before starting the website. The setup downloads the public model weights and the voice runtime later uses them offline.
+
+```sh
+python3.11 -m venv data/voice/venv
+data/voice/venv/bin/python -m pip install mlx-audio==0.6.8 'huggingface_hub[hf_xet]==2.5.0'
+HF_HOME="$PWD/data/voice/huggingface" data/voice/venv/bin/hf download commandeaw/OmniVoice-MLX-4bit
+```
 
 ## Run with Docker
 
@@ -82,6 +94,7 @@ A caller dials your **Twilio voice number**. Twilio rings the mobile in `OWNER_P
    | `RING_SECONDS` | `20`. Carrier timing may add a few seconds. |
    | `TWILIO_VALIDATE_SIGNATURE` | `true`. The unsigned test option requires a loopback origin and a local peer. |
    | `TWILIO_MAX_TURNS` | `6` by default, including consent and silence retries |
+   | `TWILIO_VOICE`, `TWILIO_VOICE_HI` | Twilio `<Say>` voices for Indian English and Hindi. The default is `Polly.Aditi` for both. With a bilingual voice such as `Polly.Kajal-Neural`, set `TWILIO_VOICE` alone. An explicit empty value uses the locale's voice configured in Twilio Console. |
    | `CALLSAATHI_MODE`, `GROQ_API_KEY` | `live` and your private Groq key for actual speech and conversation |
    | `CALLSAATHI_OWNER_TOKEN` | A private random token of at least 32 characters. Enter the same token under **Owner access** in the web app. |
    | `CALLSAATHI_SEED_DEMO` | `0` for a new empty workspace. Existing database contents are preserved. |

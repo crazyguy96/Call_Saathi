@@ -254,6 +254,8 @@ dialog::backdrop { background: #02050bbd; }
 @keyframes voice-wave { from { transform: scaleY(.4); } to { transform: scaleY(1.45); opacity: 1; } }
 .voice-stage .primary { min-width: 10rem; }
 .voice-stage .assistant-status { margin: 0; }
+.call-voice { width: 100%; margin-top: 0; min-height: 11rem; align-content: center; }
+.call-voice .actions { justify-content: center; }
 .assistant-voice-picker { display: flex; flex-wrap: wrap; align-items: end; justify-content: center; gap: .55rem; margin-top: .9rem; width: min(100%, 29rem); text-align: left; }
 .assistant-voice-picker label { flex: 1 1 12rem; min-width: 0; }
 .assistant-voice-picker select { width: 100%; }

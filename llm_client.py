@@ -184,7 +184,7 @@ class LLMClient:
         """One JSON-object completion. Raises LLMError with a redacted, useful message."""
         base = {'model': self.cfg.model, 'messages': messages}
         optional = {'response_format': {'type': 'json_object'}, **self.cfg.extra_body}
-        degraded, last = False, None
+        degraded, repaired, last = False, False, None
         for attempt in range(1, self.cfg.max_attempts + 1):
             payload = base if degraded else {**base, **optional}
             delay = 0.5 * 2 ** (attempt - 1) + random.random() * 0.3
@@ -192,7 +192,18 @@ class LLMClient:
                 return self._parse(self._post(payload))
             except HTTPError as exc:
                 last = self._http_error(exc)
-                if exc.code == 400 and last.code != 'json_validate_failed' and not degraded:
+                if last.code == 'json_validate_failed':
+                    if not repaired and attempt < self.cfg.max_attempts:
+                        repaired = True
+                        base['messages'] = [
+                            {'role': 'system', 'content': 'Return a single valid JSON object matching the requested fields. '
+                             'Escape quotation marks and newlines inside JSON strings. Write only the JSON object.'},
+                            *messages,
+                        ]
+                        log.warning('%s rejected the generated JSON, retrying with explicit JSON guidance.', self.name)
+                        continue
+                    raise last from None
+                if exc.code == 400 and not degraded:
                     degraded = True  # retry at once without response_format / extras
                     log.warning('%s rejected optional params, retrying without them.', self.name)
                     continue

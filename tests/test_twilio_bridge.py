@@ -116,7 +116,10 @@ class PhoneTests(unittest.TestCase):
 
     def test_signed_replay_with_wav(self):
         self.assertIsNotNone(self.post('/voice/incoming').find('Dial'))
-        rec = self.agree()
+        gather = self.start().find('Gather')
+        handoff = self.post(gather.get('action'), Digits='1')
+        self.assertEqual(handoff.findtext('Say'), 'Thanks. Who’s calling, and what would you like me to pass along?')
+        rec = handoff.find('Record')
         self.assertEqual(rec.get('maxLength'), '20')
         attributes = {'RecordingUrl': f'https://api.twilio.com/2010-04-01/Accounts/{ACCOUNT}/Recordings/{MEDIA}'}
         root = self.post(rec.get('action'), **attributes)
@@ -223,6 +226,14 @@ class PhoneTests(unittest.TestCase):
         with patch.dict(os.environ, {'TWILIO_VALIDATE_SIGNATURE': 'false'}):
             with self.assertRaisesRegex(ValueError, 'loopback'):
                 create_app()
+
+    def test_configured_voices_apply_to_greeting_and_hindi_goodbye(self):
+        with patch.dict(os.environ, {'TWILIO_VOICE': 'Polly.Kajal-Neural', 'TWILIO_VOICE_HI': ''}):
+            cfg = voice.Config.load()
+        with patch.object(self.bridge, 'cfg', cfg):
+            self.assertEqual(self.start().find('Gather/Say').get('voice'), 'Polly.Kajal-Neural')
+            hindi = self.bridge.goodbye('अलविदा', 'hi-IN').find('Say')
+            self.assertEqual(hindi.attrib, {'language': 'hi-IN'})
 
     def test_withdrawal_discards_transcript(self):
         rec = self.agree()

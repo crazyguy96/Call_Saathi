@@ -26,3 +26,4 @@ recordings/
 .DS_Store
 *.zip
 *.mp3
+!frontend/heart-reference.wav

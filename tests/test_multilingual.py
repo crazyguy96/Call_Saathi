@@ -110,19 +110,21 @@ class MultilingualTests(unittest.TestCase):
         self.assertEqual(_transcription_language('Telugu', 'తెలుగు'), 'te-IN')
         self.assertEqual(_transcription_language('gu_latn_in', 'Kem cho?'), 'gu-Latn-IN')
 
-    def test_provider_validation_and_long_rate_limit_do_not_repeat(self):
+    def test_provider_validation_retry_is_bounded_and_long_rate_limit_does_not_repeat(self):
         provider = LLMClient(preset_config('groq', 'fixture-key'))
-        for status, headers, body, expected in (
-            (400, {}, b'{"error":{"code":"json_validate_failed"}}', 'json_validate_failed'),
-            (429, {'Retry-After': '30'}, b'{"error":{"code":"rate_limit_exceeded"}}', 'rate_limit_exceeded'),
+        for status, headers, body, expected, attempts in (
+            (400, {}, b'{"error":{"code":"json_validate_failed"}}', 'json_validate_failed', 2),
+            (429, {'Retry-After': '30'}, b'{"error":{"code":"rate_limit_exceeded"}}', 'rate_limit_exceeded', 1),
         ):
             with self.subTest(status=status):
-                provider._post = Mock(side_effect=HTTPError('https://example.test', status, 'failed',
-                                                           headers, BytesIO(body)))
+                provider._post = Mock(side_effect=[
+                    HTTPError('https://example.test', status, 'failed', headers, BytesIO(body))
+                    for _ in range(attempts)
+                ])
                 with self.assertRaises(LLMError) as error:
                     provider.chat_json([])
                 self.assertEqual(error.exception.code, expected)
-                self.assertEqual(provider._post.call_count, 1)
+                self.assertEqual(provider._post.call_count, attempts)
 
 
 if __name__ == '__main__':

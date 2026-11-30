@@ -11,3 +11,4 @@
 !frontend/nginx.conf
 !demo_assets/
 !demo_assets/hinglish.wav
+!frontend/local-speech.mjs

@@ -22,11 +22,11 @@ const browser = window as Window & {
 }
 const Recognition = browser.SpeechRecognition ?? browser.webkitSpeechRecognition
 const errors: Record<string, string> = {
-  'not-allowed': 'Microphone access is blocked. Allow it in your browser or type your question.',
-  'service-not-allowed': 'Voice recognition is unavailable in this browser. Try opening CallSaathi directly in Chrome or type your question.',
-  'audio-capture': 'The browser could not access a microphone. Check your device or type your question.',
-  'network': 'The browser could not reach its speech service. Check your connection or type your question.',
-  'no-speech': 'No speech was detected. Try again or type your question.',
+  'not-allowed': 'Microphone access is blocked. Allow it in your browser and try again.',
+  'service-not-allowed': 'Voice recognition is unavailable here. Try opening CallSaathi directly in Chrome.',
+  'audio-capture': 'The browser could not access a microphone. Check your device and try again.',
+  'network': 'The browser could not reach its speech service. Check your connection and try again.',
+  'no-speech': 'No speech was detected. Try again.',
 }
 
 export function useBrowserVoice() {
@@ -70,7 +70,7 @@ export function useBrowserVoice() {
       if (session.current !== active) return
       failed = true
       setHearing(false)
-      setError(errors[event.error] ?? 'The browser could not recognize your speech. Try again or type your question.')
+      setError(errors[event.error] ?? 'The browser could not recognize your speech. Try again.')
     }
     active.onend = () => {
       if (session.current !== active) return

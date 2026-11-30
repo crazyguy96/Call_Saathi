@@ -38,6 +38,11 @@ class Mock(BaseHTTPRequestHandler):
             status, out = 503, {'error': {'message': 'The model is overloaded'}}
         elif cls.mode == 'strict' and 'reasoning_effort' in body:
             status, out = 400, {'error': {'message': 'unknown parameter reasoning_effort'}}
+        elif cls.mode == 'invalid_json' and (
+            body['response_format'] != {'type': 'json_object'}
+            or 'single valid JSON object' not in body['messages'][0]['content']
+        ):
+            status, out = 400, {'error': {'code': 'json_validate_failed'}}
         elif cls.mode == 'down':
             status, out = 503, {'error': {'message': 'overloaded'}}
         elif cls.mode == 'echo_key':
@@ -105,6 +110,11 @@ class ClientTests(unittest.TestCase):
         server, h = start('strict')
         self.assertEqual(client(server).chat_json([{'role': 'user', 'content': 'x'}])['decision'], 'granted')
 
+    def test_retries_provider_json_validation_with_explicit_guidance(self):
+        server, handler = start('invalid_json')
+        self.assertEqual(client(server).chat_json([{'role': 'user', 'content': 'x'}])['decision'], 'granted')
+        self.assertEqual(handler.hits, 2)
+
     def test_error_body_exposed_and_key_redacted(self):
         server, h = start('echo_key')
         with self.assertRaises(LLMError) as ctx:
@@ -143,7 +153,7 @@ class ReceptionistTests(unittest.TestCase):
         self.assertTrue(bot.live)
         r1 = bot.handle('haan bilkul')
         self.assertTrue(r1.consent)
-        self.assertEqual(r1.text, 'धन्यवाद, बताइए?')
+        self.assertEqual(r1.text, 'धन्यवाद। आपका नाम क्या है और मालिक के लिए आप क्या संदेश छोड़ना चाहेंगे?')
         self.assertEqual(bot.handle('mujhe delivery chahiye').language, 'hi-IN')
         self.assertTrue(bot.handle('bas itna hi, dhanyavaad').closed)
         self.assertEqual(len(bot.transcript()), 7)

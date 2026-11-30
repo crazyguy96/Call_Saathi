@@ -122,6 +122,16 @@ _REFUSALS = _WITHDRAW | {
     'record nahi karna', 'रिकॉर्ड नहीं करना',
 }
 _END = {'bye', 'goodbye', 'end call', 'thank you goodbye', 'thanks bye', 'alvida', 'अलविदा', 'कॉल बंद करो'}
+_NAME_QUESTIONS = {
+    'en-IN': 'I’ve noted your message. May I know your name?',
+    'hi-IN': 'मैंने आपकी बात नोट कर ली है। आपका नाम क्या है?',
+}
+_FOLLOW_UP_QUESTIONS = {
+    'en-IN': 'Is there anything else you’d like to add?',
+    'hi-IN': 'क्या आप कुछ और कहना चाहेंगे?',
+}
+_FOLLOW_UP_YES = {'yes', 'yes please', 'sure', 'haan', 'han', 'ji haan', 'हाँ', 'हां', 'जी हाँ'}
+_NO_MESSAGE = _YES | _NO_ACKS | _END | {'ok', 'okay', 'thanks', 'thank you'}
 
 
 def _refuses_recording(key: str) -> bool:
@@ -135,8 +145,8 @@ def scripted_consent(message: str, language: str) -> tuple[str, str]:
         return 'denied', ('ठीक है। बातचीत सहेजी नहीं जाएगी।' if language == 'hi-IN'
                           else 'Understood. Nothing will be saved. Goodbye.')
     if key in _YES and '?' not in unicodedata.normalize('NFKC', message):
-        return 'granted', ('धन्यवाद। मैं आपकी कैसे मदद करूँ?' if language == 'hi-IN'
-                           else 'Thank you. How may I help you?')
+        return 'granted', ('धन्यवाद। आपका नाम क्या है और मालिक के लिए आप क्या संदेश छोड़ना चाहेंगे?'
+                           if language == 'hi-IN' else 'Thanks. Who’s calling, and what would you like me to pass along?')
     return 'unclear', ('क्या मैं यह बातचीत सहेज सकता हूँ?' if language == 'hi-IN'
                        else 'Could you confirm whether I may save this conversation?')
 
@@ -161,6 +171,13 @@ _NAME = re.compile(
     r"^(?:my name is|mera+ naam|मेरा नाम)\s+(?P<name>.+?)(?:\s+(?:hai|है))?$", re.I,
 )
 _NAME_WORD = re.compile(r"[^\W\d_][\w\u0900-\u097f’'-]*", re.UNICODE)
+_MESSAGE_START = re.compile(
+    r'^(?:i|we|my|our|the|a|an|this|that|please|can|could|would|do|did|is|are|what|when|where|why|how|'
+    r'call|tell|ask|send|deliver|need|want|yes|no|mujhe|main|hum|haan|nahi)\b'
+    r'|^(?:मैं|हम|मुझे|मेरा|मेरी|कृपया|क्या|हाँ|नहीं)(?:\s|$)', re.I,
+)
+_MESSAGE_TOPIC = re.compile(r'\b(?:urgent|delivery|order|callback|invoice|appointment|question|problem)\b'
+                            r'|ऑर्डर|संदेश|समस्या|डिलीवरी', re.I)
 _QUANTITY = re.compile(
     r'(?<![\w.])(?P<value>\d+(?:,\d{3})*(?:\.\d+)?)\s*'
     r'(?P<unit>(?:units?|pieces?|pcs?|sheets?|boxes|kg|kilograms?|sets?)\b'
@@ -201,6 +218,7 @@ _PURPOSE = {'delivery': 'delivery request', 'quotation': 'quotation request', 'c
 @dataclass
 class DemoFacts:
     name: Finding | None = None
+    message: Evidence | None = None
     requests: dict[str, Evidence] = field(default_factory=dict)
     deadlines: dict[str, Finding] = field(default_factory=dict)
     quantities: dict[tuple[str, str], Measurement] = field(default_factory=dict)
@@ -217,21 +235,39 @@ def _deadline(clause: str, evidence: Evidence) -> Finding | None:
     return Finding(text=match[0].strip(), evidence=[evidence])
 
 
-def _facts(turns: dict[int, str]) -> DemoFacts:
+def _facts(transcript: list[dict]) -> DemoFacts:
     facts = DemoFacts()
-    for index, message in turns.items():
-        for raw in _CLAUSE.split(message):
+    name_answers = {turn['turn_index'] + 1 for turn in transcript
+                    if turn['role'] == 'assistant' and turn['content'] in _NAME_QUESTIONS.values()}
+    for turn in transcript:
+        if turn['role'] != 'user':
+            continue
+        index, message = turn['turn_index'], turn['content']
+        if _speech_key(message) in _NO_MESSAGE or scripted_call_action(message):
+            continue
+        for position, raw in enumerate(_CLAUSE.split(message)):
             clause = raw.strip(' ,')
-            if not clause or len(clause) > 600 or _UNREQUESTED.search(clause):
+            if not clause or len(clause) > 600:
                 continue
             source = Evidence(turn_index=index, quote=clause)
-            if match := _NAME.fullmatch(clause):
-                candidate = match['name'].strip()
+            match = _NAME.fullmatch(clause)
+            name_expected = (index == FIRST_CALL_TURN and position == 0 or
+                             index in name_answers and clause == message.rstrip(' .!।॥'))
+            if match or (name_expected and not facts.name and not message.endswith('?')
+                         and not _MESSAGE_START.search(clause)
+                         and not _MESSAGE_TOPIC.search(clause)
+                         and not _QUOTE.search(clause) and not _DEADLINE.search(clause)):
+                candidate = match['name'].strip() if match else clause
                 parts = candidate.split()
                 if len(candidate) <= 100 and 1 <= len(parts) <= 5 and all(
-                    _NAME_WORD.fullmatch(word) for word in parts
+                    _NAME_WORD.fullmatch(word) and not any(char.isdigit() for char in word)
+                    for word in parts
                 ):
                     facts.name = Finding(text=candidate, evidence=[source])
+                    continue
+            if facts.message is None:
+                facts.message = source
+            if _UNREQUESTED.search(clause):
                 continue
 
             quantities = list(_QUANTITY.finditer(clause))
@@ -259,30 +295,35 @@ def _facts(turns: dict[int, str]) -> DemoFacts:
     return facts
 
 
-def scripted_reply(message: str, history: list[dict], language: str) -> str:
-    turns = {
-        index: turn['content']
-        for index, turn in enumerate(history[FIRST_CALL_TURN:], FIRST_CALL_TURN)
-        if turn['role'] == 'user'
-    }
-    turns[len(history)] = message
-    facts = _facts(turns)
+def scripted_reply(message: str, history: list[dict], language: str) -> tuple[str, bool]:
+    follow_ups = tuple(_FOLLOW_UP_QUESTIONS.values())
+    if any(turn['role'] == 'assistant' and turn['content'].endswith(follow_ups)
+           for turn in history):
+        if history[-1]['content'].endswith(follow_ups) and _speech_key(message) in _FOLLOW_UP_YES:
+            return ('जी, बताइए।' if language == 'hi-IN' else 'Please go ahead.'), False
+        return ('कॉल करने के लिए धन्यवाद। अलविदा!' if language == 'hi-IN'
+                else 'Thank you for calling. Goodbye!'), True
+
+    transcript = [dict(turn, turn_index=index) for index, turn in
+                  enumerate(history[FIRST_CALL_TURN:], FIRST_CALL_TURN)]
+    transcript.append({'turn_index': len(history), 'role': 'user', 'content': message})
+    facts = _facts(transcript)
     if facts.name is None:
-        return ('मैंने आपकी बात नोट कर ली है। आपका नाम क्या है?' if language == 'hi-IN'
-                else 'I’ve noted your message. May I know your name?')
-    if not facts.requests:
+        return _NAME_QUESTIONS[language], False
+    if facts.message is None:
         return ('धन्यवाद। मालिक के लिए आपका क्या संदेश है?' if language == 'hi-IN'
-                else f'Thank you, {facts.name.text}. What message would you like to leave?')
-    return ('मैंने आपका अनुरोध नोट कर लिया है। क्या आप कुछ और कहना चाहेंगे?' if language == 'hi-IN'
-            else f'I’ve noted your request, {facts.name.text}. Would you like to add anything?')
+                else f'Thank you, {facts.name.text}. What message would you like to leave?'), False
+    acknowledgement = ('मैंने आपका संदेश नोट कर लिया है।' if language == 'hi-IN'
+                       else f'I’ve noted your message, {facts.name.text}.')
+    return f'{acknowledgement} {_FOLLOW_UP_QUESTIONS[language]}', False
 
 
 def scripted_recap(transcript: list[dict], occurred_at: str) -> CallAnalysis:
     turns = {turn['turn_index']: turn['content'] for turn in transcript if turn['role'] == 'user'}
-    facts = _facts(turns)
+    facts = _facts(transcript)
     fallback = next(((index, line) for index, line in turns.items() if _speech_key(line) not in _END),
                     next(iter(turns.items())))
-    initial = Evidence(turn_index=fallback[0], quote=fallback[1][:300].strip())
+    initial = facts.message or Evidence(turn_index=fallback[0], quote=fallback[1][:300].strip())
     requests = list(dict.fromkeys((source.turn_index, source.quote) for source in facts.requests.values()))
     evidence = [Evidence(turn_index=index, quote=quote) for index, quote in requests]
     points = [Finding(text=source.quote, evidence=[source]) for source in evidence] or [
