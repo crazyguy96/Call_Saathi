@@ -1,0 +1,9 @@
+[build]
+  base = "/"
+  command = "ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --prefix frontend --include=dev && npm --prefix frontend run build"
+  publish = "frontend/dist"
+
+[build.environment]
+  NODE_VERSION = "24"
+  VITE_CALLSAATHI_HOSTED_SPEECH = "1"
+  VITE_CALLSAATHI_NETLIFY = "1"
