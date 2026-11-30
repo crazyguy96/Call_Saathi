@@ -1,0 +1,32 @@
+name: App verification
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --wait
+      - name: Verify frontend, API proxy, and key-free demo sample
+        run: |
+          curl --fail --silent http://127.0.0.1:3000/ | grep -F '<title>CallSaathi AI</title>'
+          curl --fail --silent http://127.0.0.1:3000/api/health | grep -F 'scripted_demo'
+          curl --fail --silent -X POST http://127.0.0.1:3000/api/audio/transcribe \
+            -H 'Authorization: Bearer callsaathi-local-demo' -H 'Content-Type: audio/wav' \
+            --data-binary @demo_assets/hinglish.wav
+      - if: always()
+        run: docker compose logs && docker compose down

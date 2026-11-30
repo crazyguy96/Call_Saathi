@@ -1,0 +1,965 @@
+{
+  "mock": true,
+  "contract_version": "1",
+  "operations": {
+    "GET /api/health": {
+      "mock": true,
+      "request": {},
+      "status": 200,
+      "response": {
+        "status": "ok",
+        "mode": "scripted_demo",
+        "telephony": "simulated"
+      }
+    },
+    "GET /api/profile": {
+      "mock": true,
+      "request": {},
+      "status": 200,
+      "response": {
+        "display_name": "Demo Owner",
+        "business_name": "Demo Wholesale",
+        "approved_business_facts": {
+          "opening_hours": "9 AM to 7 PM"
+        },
+        "owner_id": "owner_demo",
+        "timezone": "Asia/Kolkata"
+      }
+    },
+    "PUT /api/profile": {
+      "mock": true,
+      "request": {
+        "body": {
+          "display_name": "Demo Owner",
+          "business_name": "Demo Wholesale",
+          "approved_business_facts": {
+            "opening_hours": "9 AM to 7 PM"
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "display_name": "Demo Owner",
+        "business_name": "Demo Wholesale",
+        "approved_business_facts": {
+          "opening_hours": "9 AM to 7 PM"
+        },
+        "owner_id": "owner_demo",
+        "timezone": "Asia/Kolkata"
+      }
+    },
+    "POST /api/calls/start": {
+      "mock": true,
+      "request": {
+        "body": {
+          "caller_number": "+12025550101"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "route": "ai_handle",
+        "call_token": "fixture-only-call-token",
+        "greeting": "I am the AI receptionist for Demo Wholesale. May I save this conversation?",
+        "language": "en-IN",
+        "mode": "scripted_demo",
+        "telephony": "simulated"
+      }
+    },
+    "POST /api/calls/resolve-ringing": {
+      "mock": true,
+      "request": {
+        "body": {
+          "call_id": "call_demo_001",
+          "answered": false
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "route": "ai_handle",
+        "call_token": "fixture-only-call-token",
+        "greeting": "I am the AI receptionist for Demo Wholesale. May I save this conversation?",
+        "language": "en-IN",
+        "mode": "scripted_demo",
+        "telephony": "simulated",
+        "ringing_seconds": null
+      }
+    },
+    "POST /api/calls/message": {
+      "mock": true,
+      "request": {
+        "body": {
+          "call_id": "call_demo_001",
+          "text": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "text": "Ji, 100 units kal shaam tak. Main quotation ka request note kar leti hoon.",
+        "language": "mixed",
+        "consent": true,
+        "closed": false,
+        "latency_ms": 1350,
+        "mode": "scripted_demo"
+      }
+    },
+    "POST /api/calls/end": {
+      "mock": true,
+      "request": {
+        "body": {
+          "call_id": "call_demo_001"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "status": "completed",
+        "analysis_status": "ready"
+      }
+    },
+    "GET /api/calls": {
+      "mock": true,
+      "request": {
+        "query": {
+          "q": "quotation"
+        }
+      },
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "call_id": "call_demo_001",
+            "caller_display": "Rahul",
+            "route": "ai_handle",
+            "occurred_at": "2026-11-27T15:05:00+05:30",
+            "summary": "Delivery request: “Mujhe 100 units chahiye, kal shaam tak”. Quotation request: “Owner ko bolna quotation bhej de”.",
+            "urgency": "normal",
+            "reviewed": false,
+            "has_audio": true
+          }
+        ]
+      }
+    },
+    "GET /api/calls/{id}": {
+      "mock": true,
+      "request": {
+        "path": {
+          "id": "call_demo_001"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "caller_display": "Rahul",
+        "route": "ai_handle",
+        "occurred_at": "2026-11-27T15:05:00+05:30",
+        "summary": "Delivery request: “Mujhe 100 units chahiye, kal shaam tak”. Quotation request: “Owner ko bolna quotation bhej de”.",
+        "urgency": "normal",
+        "reviewed": false,
+        "has_audio": true,
+        "transcript": [
+          {
+            "turn_index": 3,
+            "role": "user",
+            "content": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+          },
+          {
+            "turn_index": 4,
+            "role": "assistant",
+            "content": "I will note your request. May I know your name?"
+          },
+          {
+            "turn_index": 5,
+            "role": "user",
+            "content": "bye"
+          },
+          {
+            "turn_index": 6,
+            "role": "assistant",
+            "content": "Thank you for calling. Goodbye!"
+          }
+        ],
+        "analysis": {
+          "summary": {
+            "text": "Delivery request: “Mujhe 100 units chahiye, kal shaam tak”. Quotation request: “Owner ko bolna quotation bhej de”.",
+            "evidence": [
+              {
+                "turn_index": 3,
+                "quote": "Mujhe 100 units chahiye, kal shaam tak"
+              },
+              {
+                "turn_index": 3,
+                "quote": "Owner ko bolna quotation bhej de"
+              }
+            ]
+          },
+          "important_points": [],
+          "caller_name": null,
+          "purpose": {
+            "text": "Wholesale quotation request",
+            "evidence": [
+              {
+                "turn_index": 3,
+                "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+              }
+            ]
+          },
+          "quantities": [
+            {
+              "value": "100",
+              "unit": "units",
+              "evidence": [
+                {
+                  "turn_index": 3,
+                  "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+                }
+              ]
+            }
+          ],
+          "amounts": [],
+          "deadlines": [
+            {
+              "text": "kal shaam tak",
+              "evidence": [
+                {
+                  "turn_index": 3,
+                  "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+                }
+              ]
+            }
+          ],
+          "callback": null,
+          "urgency": {
+            "level": "normal",
+            "reason": "Caller gave a requested deadline.",
+            "evidence": [
+              {
+                "turn_index": 3,
+                "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+              }
+            ]
+          },
+          "tasks": [
+            {
+              "title": "Send quotation for 100 units",
+              "deadline": null,
+              "priority": "normal",
+              "evidence": [
+                {
+                  "turn_index": 3,
+                  "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+                }
+              ]
+            },
+            {
+              "title": "Review requested delivery",
+              "deadline": {
+                "text": "kal shaam tak",
+                "evidence": [
+                  {
+                    "turn_index": 3,
+                    "quote": "Mujhe 100 units chahiye, kal shaam tak"
+                  }
+                ]
+              },
+              "priority": "normal",
+              "evidence": [
+                {
+                  "turn_index": 3,
+                  "quote": "Mujhe 100 units chahiye, kal shaam tak"
+                }
+              ]
+            }
+          ]
+        },
+        "analysis_status": "ready",
+        "tasks": [
+          {
+            "title": "Send quotation for 100 units",
+            "deadline": null,
+            "priority": "normal",
+            "evidence": [
+              {
+                "turn_index": 3,
+                "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+              }
+            ],
+            "task_id": "task_demo_001",
+            "call_id": "call_demo_001",
+            "due_at": null,
+            "status": "pending"
+          },
+          {
+            "title": "Review requested delivery",
+            "deadline": {
+              "text": "kal shaam tak",
+              "evidence": [
+                {
+                  "turn_index": 3,
+                  "quote": "Mujhe 100 units chahiye, kal shaam tak"
+                }
+              ]
+            },
+            "priority": "normal",
+            "evidence": [
+              {
+                "turn_index": 3,
+                "quote": "Mujhe 100 units chahiye, kal shaam tak"
+              }
+            ],
+            "task_id": "task_demo_delivery_002",
+            "call_id": "call_demo_001",
+            "due_at": "2026-11-28T18:00:00+05:30",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "PATCH /api/calls/{id}": {
+      "mock": true,
+      "request": {
+        "path": {
+          "id": "call_demo_001"
+        },
+        "body": {
+          "reviewed": true
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "caller_display": "Rahul",
+        "route": "ai_handle",
+        "occurred_at": "2026-11-27T15:05:00+05:30",
+        "summary": "Delivery request: “Mujhe 100 units chahiye, kal shaam tak”. Quotation request: “Owner ko bolna quotation bhej de”.",
+        "urgency": "normal",
+        "reviewed": true,
+        "has_audio": true
+      }
+    },
+    "GET /api/calls/{id}/audio": {
+      "mock": true,
+      "request": {
+        "path": {
+          "id": "call_demo_001"
+        }
+      },
+      "status": 200,
+      "response": null,
+      "response_media_type": "audio/webm",
+      "note": "Playback mock. Supply a local sample Blob for the binary body."
+    },
+    "DELETE /api/calls/{id}/audio": {
+      "mock": true,
+      "request": {
+        "path": {
+          "id": "call_demo_001"
+        },
+        "query": {
+          "confirm": true
+        }
+      },
+      "status": 204,
+      "response": null
+    },
+    "DELETE /api/calls/{id}": {
+      "mock": true,
+      "request": {
+        "path": {
+          "id": "call_demo_001"
+        },
+        "query": {
+          "confirm": true
+        }
+      },
+      "status": 204,
+      "response": null
+    },
+    "GET /api/inbox": {
+      "mock": true,
+      "request": {},
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "notification_id": "notification_demo_001",
+            "call_id": "call_demo_001",
+            "reminder_id": null,
+            "title": "New call recap",
+            "body": "Delivery request: “Mujhe 100 units chahiye, kal shaam tak”. Quotation request: “Owner ko bolna quotation bhej de”.",
+            "kind": "call_recap",
+            "created_at": "2026-11-27T15:05:00+05:30",
+            "reviewed": false,
+            "urgency": "normal"
+          }
+        ]
+      }
+    },
+    "POST /api/assistant/chat": {
+      "mock": true,
+      "request": {
+        "body": {
+          "text": "What have I missed?"
+        }
+      },
+      "status": 200,
+      "response": {
+        "conversation_id": "conversation_demo_001",
+        "text": "A caller asked for a quotation for 100 units. They need the units by tomorrow evening.",
+        "language": "en-IN",
+        "related_call_ids": [
+          "call_demo_001"
+        ],
+        "related_task_ids": [
+          "task_demo_001",
+          "task_demo_delivery_002"
+        ],
+        "latency_ms": 900,
+        "mode": "scripted_demo"
+      }
+    },
+    "GET /api/tasks": {
+      "mock": true,
+      "request": {
+        "query": {
+          "status": "pending"
+        }
+      },
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "title": "Send quotation for 100 units",
+            "deadline": null,
+            "priority": "normal",
+            "evidence": [
+              {
+                "turn_index": 3,
+                "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+              }
+            ],
+            "task_id": "task_demo_001",
+            "call_id": "call_demo_001",
+            "due_at": null,
+            "status": "pending"
+          },
+          {
+            "title": "Review requested delivery",
+            "deadline": {
+              "text": "kal shaam tak",
+              "evidence": [
+                {
+                  "turn_index": 3,
+                  "quote": "Mujhe 100 units chahiye, kal shaam tak"
+                }
+              ]
+            },
+            "priority": "normal",
+            "evidence": [
+              {
+                "turn_index": 3,
+                "quote": "Mujhe 100 units chahiye, kal shaam tak"
+              }
+            ],
+            "task_id": "task_demo_delivery_002",
+            "call_id": "call_demo_001",
+            "due_at": "2026-11-28T18:00:00+05:30",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "PATCH /api/tasks/{id}": {
+      "mock": true,
+      "request": {
+        "path": {
+          "id": "task_demo_001"
+        },
+        "body": {
+          "status": "completed"
+        }
+      },
+      "status": 200,
+      "response": {
+        "title": "Send quotation for 100 units",
+        "deadline": null,
+        "priority": "normal",
+        "evidence": [
+          {
+            "turn_index": 3,
+            "quote": "Mujhe 100 units chahiye, kal shaam tak. Owner ko bolna quotation bhej de."
+          }
+        ],
+        "task_id": "task_demo_001",
+        "call_id": "call_demo_001",
+        "due_at": null,
+        "status": "completed"
+      }
+    },
+    "GET /api/reminders": {
+      "mock": true,
+      "request": {},
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "reminder_id": "reminder_demo_001",
+            "call_id": "call_demo_001",
+            "task_id": "task_demo_001",
+            "title": "Send the quotation",
+            "due_at": "2026-11-28T10:00:00+05:30",
+            "status": "scheduled"
+          }
+        ]
+      }
+    },
+    "POST /api/reminders": {
+      "mock": true,
+      "request": {
+        "body": {
+          "title": "Send the quotation",
+          "due_at": "2026-11-28T10:00:00+05:30",
+          "call_id": "call_demo_001",
+          "task_id": "task_demo_001"
+        }
+      },
+      "status": 201,
+      "response": {
+        "reminder_id": "reminder_demo_001",
+        "call_id": "call_demo_001",
+        "task_id": "task_demo_001",
+        "title": "Send the quotation",
+        "due_at": "2026-11-28T10:00:00+05:30",
+        "status": "scheduled"
+      }
+    },
+    "POST /api/reminders/{id}/trigger": {
+      "mock": true,
+      "request": {
+        "path": {
+          "id": "reminder_demo_001"
+        }
+      },
+      "status": 200,
+      "response": {
+        "reminder": {
+          "reminder_id": "reminder_demo_001",
+          "call_id": "call_demo_001",
+          "task_id": "task_demo_001",
+          "title": "Send the quotation",
+          "due_at": "2026-11-28T10:00:00+05:30",
+          "status": "triggered"
+        },
+        "notification": {
+          "notification_id": "notification_demo_002",
+          "call_id": "call_demo_001",
+          "reminder_id": "reminder_demo_001",
+          "title": "Reminder due",
+          "body": "Send the quotation",
+          "kind": "reminder",
+          "created_at": "2026-11-27T15:05:00+05:30",
+          "reviewed": false,
+          "urgency": null
+        }
+      }
+    },
+    "GET /api/contacts": {
+      "mock": true,
+      "request": {},
+      "status": 200,
+      "response": {
+        "items": [
+          {
+            "contact_id": "contact_demo_001",
+            "name": "Rahul",
+            "number": "+12025550101",
+            "group": "customer",
+            "call_handling": "rules",
+            "keep_history": false,
+            "effective_route": "ai_handle"
+          },
+          {
+            "contact_id": "contact_demo_002",
+            "name": "Meera",
+            "number": "+12025550102",
+            "group": "family",
+            "call_handling": "rules",
+            "keep_history": false,
+            "effective_route": "ai_handle"
+          }
+        ]
+      }
+    },
+    "PUT /api/contacts": {
+      "mock": true,
+      "request": {
+        "body": {
+          "contact_id": "contact_demo_002",
+          "name": "Meera",
+          "number": "+12025550102",
+          "group": "family"
+        }
+      },
+      "status": 200,
+      "response": {
+        "contact_id": "contact_demo_002",
+        "name": "Meera",
+        "number": "+12025550102",
+        "group": "family",
+        "call_handling": "rules",
+        "keep_history": false,
+        "effective_route": "ai_handle"
+      }
+    },
+    "POST /api/rules/parse": {
+      "mock": true,
+      "request": {
+        "body": {
+          "text": "I'm busy until 6 PM. Handle customer calls, but let family calls through."
+        }
+      },
+      "status": 200,
+      "response": {
+        "rules": {
+          "default_route": "ai_handle",
+          "busy_until": "2026-11-27T18:00:00+05:30",
+          "busy_route": "ai_handle",
+          "group_routes": {
+            "family": "ring_owner",
+            "customer": "ai_handle"
+          },
+          "contact_overrides": []
+        },
+        "requires_confirmation": true,
+        "explanation": "Send customer calls to the AI and ring for family.",
+        "mode": "scripted_demo"
+      }
+    },
+    "GET /api/rules": {
+      "mock": true,
+      "request": {},
+      "status": 200,
+      "response": {
+        "default_route": "ai_handle",
+        "busy_until": "2026-11-27T18:00:00+05:30",
+        "busy_route": "ai_handle",
+        "group_routes": {
+          "family": "ring_owner",
+          "customer": "ai_handle"
+        },
+        "contact_overrides": []
+      }
+    },
+    "PUT /api/rules": {
+      "mock": true,
+      "request": {
+        "body": {
+          "rules": {
+            "default_route": "ai_handle",
+            "busy_until": "2026-11-27T18:00:00+05:30",
+            "busy_route": "ai_handle",
+            "group_routes": {
+              "family": "ring_owner",
+              "customer": "ai_handle"
+            },
+            "contact_overrides": []
+          },
+          "confirmed": true
+        }
+      },
+      "status": 200,
+      "response": {
+        "default_route": "ai_handle",
+        "busy_until": "2026-11-27T18:00:00+05:30",
+        "busy_route": "ai_handle",
+        "group_routes": {
+          "family": "ring_owner",
+          "customer": "ai_handle"
+        },
+        "contact_overrides": []
+      }
+    },
+    "POST /api/audio/transcribe": {
+      "mock": true,
+      "request": {
+        "query": {
+          "call_id": "call_demo_001",
+          "save_recording": true
+        },
+        "media_type": "audio/webm",
+        "body_type": "MediaRecorder Blob"
+      },
+      "status": 200,
+      "response": {
+        "text": "मुझे १०० यूनिट चाहिए, कल शाम तक। ओनर को बोलना कोटेशन भेज दे।",
+        "language": "hi-IN",
+        "saved": true,
+        "mode": "scripted_demo"
+      }
+    },
+    "GET /api/settings": {
+      "mock": true,
+      "request": {},
+      "status": 200,
+      "response": {
+        "preferred_language": "hi-IN",
+        "mode": "scripted_demo",
+        "timezone": "Asia/Kolkata",
+        "retention_days": 20,
+        "unknown_ring_seconds": 8,
+        "unknown_ai_fallback": true
+      }
+    },
+    "PUT /api/settings": {
+      "mock": true,
+      "request": {
+        "body": {
+          "preferred_language": "hi-IN"
+        }
+      },
+      "status": 200,
+      "response": {
+        "preferred_language": "hi-IN",
+        "mode": "scripted_demo",
+        "timezone": "Asia/Kolkata",
+        "retention_days": 20,
+        "unknown_ring_seconds": 8,
+        "unknown_ai_fallback": true
+      }
+    }
+  },
+  "alternate_cases": {
+    "family_ring_owner": {
+      "mock": true,
+      "request": {
+        "body": {
+          "caller_number": "+12025550102"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_family",
+        "route": "ring_owner",
+        "call_token": null,
+        "greeting": null,
+        "language": null,
+        "mode": "scripted_demo",
+        "telephony": "simulated"
+      }
+    },
+    "consent_granted": {
+      "mock": true,
+      "request": {
+        "body": {
+          "call_id": "call_demo_001",
+          "text": "Yes, you can save it."
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "text": "Thank you. How may I help?",
+        "language": "en-IN",
+        "consent": true,
+        "closed": false,
+        "latency_ms": 1350,
+        "mode": "scripted_demo"
+      }
+    },
+    "consent_denied": {
+      "mock": true,
+      "request": {
+        "body": {
+          "call_id": "call_demo_001",
+          "text": "No, please do not save it."
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "text": "Nothing will be saved. Goodbye.",
+        "language": "en-IN",
+        "consent": false,
+        "closed": true,
+        "latency_ms": 1350,
+        "mode": "scripted_demo"
+      }
+    },
+    "consent_withdrawn": {
+      "mock": true,
+      "request": {
+        "body": {
+          "call_id": "call_demo_001",
+          "text": "Stop recording."
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "text": "I have stopped recording. Goodbye.",
+        "language": "en-IN",
+        "consent": false,
+        "closed": true,
+        "latency_ms": 1350,
+        "mode": "scripted_demo"
+      }
+    },
+    "call_discarded": {
+      "mock": true,
+      "request": {
+        "body": {
+          "call_id": "call_demo_001"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call_demo_001",
+        "status": "discarded",
+        "analysis_status": "skipped"
+      }
+    },
+    "caller_pre_consent_audio": {
+      "mock": true,
+      "request": {
+        "query": {
+          "call_id": "call_demo_001",
+          "save_recording": false
+        },
+        "media_type": "audio/webm",
+        "body_type": "MediaRecorder Blob"
+      },
+      "status": 200,
+      "response": {
+        "text": "Yes, you can save it.",
+        "language": "en-IN",
+        "saved": false,
+        "mode": "scripted_demo"
+      }
+    }
+  },
+  "errors": {
+    "invalid_request": {
+      "mock": true,
+      "request": {},
+      "status": 400,
+      "response": {
+        "error": {
+          "code": "invalid_request",
+          "message": "Check the request fields."
+        }
+      }
+    },
+    "unauthorized": {
+      "mock": true,
+      "request": {},
+      "status": 401,
+      "response": {
+        "error": {
+          "code": "unauthorized",
+          "message": "A valid token is required."
+        }
+      }
+    },
+    "forbidden": {
+      "mock": true,
+      "request": {},
+      "status": 403,
+      "response": {
+        "error": {
+          "code": "forbidden",
+          "message": "This token does not have permission."
+        }
+      }
+    },
+    "not_found": {
+      "mock": true,
+      "request": {},
+      "status": 404,
+      "response": {
+        "error": {
+          "code": "not_found",
+          "message": "Resource not found."
+        }
+      }
+    },
+    "conflict": {
+      "mock": true,
+      "request": {},
+      "status": 409,
+      "response": {
+        "error": {
+          "code": "conflict",
+          "message": "The call is no longer accepting audio."
+        }
+      }
+    },
+    "audio_too_large": {
+      "mock": true,
+      "request": {},
+      "status": 413,
+      "response": {
+        "error": {
+          "code": "audio_too_large",
+          "message": "Audio must be at most 10 MiB."
+        }
+      }
+    },
+    "unsupported_media_type": {
+      "mock": true,
+      "request": {},
+      "status": 415,
+      "response": {
+        "error": {
+          "code": "unsupported_media_type",
+          "message": "Use a supported audio format."
+        }
+      }
+    },
+    "unclear_audio": {
+      "mock": true,
+      "request": {},
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "unclear_audio",
+          "message": "Could not understand the audio. Try recording again."
+        }
+      }
+    },
+    "validation_error": {
+      "mock": true,
+      "request": {},
+      "status": 422,
+      "response": {
+        "error": {
+          "code": "validation_error",
+          "message": "One or more request fields are invalid."
+        }
+      }
+    },
+    "not_implemented": {
+      "mock": true,
+      "request": {},
+      "status": 501,
+      "response": {
+        "error": {
+          "code": "not_implemented",
+          "message": "This operation is not implemented yet."
+        }
+      }
+    },
+    "provider_unavailable": {
+      "mock": true,
+      "request": {},
+      "status": 503,
+      "response": {
+        "error": {
+          "code": "provider_unavailable",
+          "message": "Please retry shortly."
+        }
+      }
+    }
+  }
+}

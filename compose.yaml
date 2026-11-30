@@ -1,0 +1,51 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${CALLSAATHI_FRONTEND_PORT:-3000}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/ && wget -q -O /dev/null http://127.0.0.1:8080/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:${CALLSAATHI_PORT:-8000}:8000"
+    environment:
+      CALLSAATHI_MODE: "${CALLSAATHI_MODE:-auto}"
+      CALLSAATHI_SEED_DEMO: "${CALLSAATHI_SEED_DEMO:-1}"
+      CALLSAATHI_OWNER_TOKEN: "${CALLSAATHI_OWNER_TOKEN:-callsaathi-local-demo}"
+      CALLSAATHI_CORS_ORIGINS: "${CALLSAATHI_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}"
+      CALLSAATHI_TELEPHONY: "${CALLSAATHI_TELEPHONY:-simulated}"
+      TWILIO_ACCOUNT_SID: "${TWILIO_ACCOUNT_SID:-}"
+      TWILIO_AUTH_TOKEN: "${TWILIO_AUTH_TOKEN:-}"
+      PUBLIC_BASE_URL: "${PUBLIC_BASE_URL:-}"
+      OWNER_PHONE: "${OWNER_PHONE:-}"
+      RING_SECONDS: "${RING_SECONDS:-20}"
+      TWILIO_VALIDATE_SIGNATURE: "${TWILIO_VALIDATE_SIGNATURE:-true}"
+      TWILIO_MAX_TURNS: "${TWILIO_MAX_TURNS:-6}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      GROQ_MODEL: "${GROQ_MODEL:-openai/gpt-oss-120b}"
+      GROQ_WHISPER_MODEL: "${GROQ_WHISPER_MODEL:-whisper-large-v3}"
+      LLM_PROVIDERS: "${LLM_PROVIDERS:-groq,gemini}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash-lite}"
+    volumes:
+      - callsaathi_data:/data
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  callsaathi_data:
