@@ -681,6 +681,12 @@
         "contact_overrides": []
       }
     },
+    "POST /api/calls/{id}/recording": {
+      "mock": true,
+      "request": {"path": {"id": "call_demo_001"}, "media_type": "audio/wav", "body_type": "Audio Blob"},
+      "status": 204,
+      "response": null
+    },
     "POST /api/audio/transcribe": {
       "mock": true,
       "request": {

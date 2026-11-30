@@ -11,7 +11,7 @@ type BrowserRecognition = {
   onresult: ((event: { results: ArrayLike<RecognitionResult> }) => void) | null
   onerror: ((event: { error: string }) => void) | null
   onend: (() => void) | null
-  start(): void
+  start(track?: MediaStreamTrack): void
   stop(): void
   abort(): void
 }
@@ -50,7 +50,7 @@ export function useBrowserVoice() {
     active?.abort()
   }, [])
 
-  function start(language: string, complete: (text: string) => void) {
+  function start(language: string, complete: (text: string) => void, track?: MediaStreamTrack) {
     if (!Recognition || session.current) return
     setError('')
     const active = new Recognition()
@@ -82,7 +82,10 @@ export function useBrowserVoice() {
       else setError(errors['no-speech'])
     }
     setState('starting')
-    try { active.start() }
+    try {
+      if (track) active.start(track)
+      else active.start()
+    }
     catch {
       session.current = null
       setState('idle')

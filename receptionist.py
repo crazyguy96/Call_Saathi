@@ -75,9 +75,10 @@ class Reply:
 class Receptionist:
     MAX_FAILURES = 3  # consecutive LLM failures before the call is ended and discarded
 
-    def __init__(self, owner='the owner', facts=None, llm=None):
+    def __init__(self, owner='the owner', facts=None, llm=None, *, message_only=False):
         self.owner = owner
         self.facts = facts or {}
+        self.message_only = message_only
         self.llm = llm
         self.live = bool(llm is not None and getattr(llm, 'live', False))
         self.greeting = (f'Hello! I am the AI receptionist for {owner}. '
@@ -231,7 +232,7 @@ class Receptionist:
         if action == 'withdraw':
             return self._discard('ठीक है। बातचीत हटा दी गई है।' if hindi
                                  else 'Understood. I have discarded the conversation.')
-        text, self.closed = scripted_reply(message, self.history, self.language)
+        text, self.closed = scripted_reply(message, self.history, self.language, message_only=self.message_only)
         return self._save(message, text)
 
 

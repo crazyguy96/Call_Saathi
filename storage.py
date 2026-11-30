@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS assistant_conversations (
 
 
 def default_rules() -> dict:
-    return dict(default_route='ai_handle', busy_until=None, busy_route='ai_handle',
+    return dict(default_route='ai_handle', busy_until=None, busy_route='take_message',
                 group_routes={}, contact_overrides=[])
 
 

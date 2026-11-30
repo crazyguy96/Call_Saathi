@@ -295,7 +295,8 @@ def _facts(transcript: list[dict]) -> DemoFacts:
     return facts
 
 
-def scripted_reply(message: str, history: list[dict], language: str) -> tuple[str, bool]:
+def scripted_reply(message: str, history: list[dict], language: str, *,
+                   message_only: bool = False) -> tuple[str, bool]:
     follow_ups = tuple(_FOLLOW_UP_QUESTIONS.values())
     if any(turn['role'] == 'assistant' and turn['content'].endswith(follow_ups)
            for turn in history):
@@ -315,6 +316,9 @@ def scripted_reply(message: str, history: list[dict], language: str) -> tuple[st
                 else f'Thank you, {facts.name.text}. What message would you like to leave?'), False
     acknowledgement = ('मैंने आपका संदेश नोट कर लिया है।' if language == 'hi-IN'
                        else f'I’ve noted your message, {facts.name.text}.')
+    if message_only:
+        goodbye = 'कॉल करने के लिए धन्यवाद। अलविदा!' if language == 'hi-IN' else 'Thank you for calling. Goodbye!'
+        return f'{acknowledgement} {goodbye}', True
     return f'{acknowledgement} {_FOLLOW_UP_QUESTIONS[language]}', False
 
 

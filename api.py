@@ -86,6 +86,10 @@ class Health(BaseModel):
     telephony: Literal['simulated'] = 'simulated'
 
 
+class LocalVisitHealth(Health):
+    local_visit: Literal[True] = True
+
+
 class PhoneHealth(Health):
     telephony: Literal['twilio'] = 'twilio'
 
@@ -583,10 +587,12 @@ async def monitor_retention(db: Store) -> None:
 
 
 def create_app(db_path: Path | str | None = None, *, provider=None,
-               owner_token: str | None = None, transcriber=None) -> FastAPI:
+               owner_token: str | None = None, transcriber=None, local_visit: bool = False) -> FastAPI:
     telephony = os.getenv('CALLSAATHI_TELEPHONY', 'simulated').strip().lower()
     if telephony not in {'simulated', 'twilio'}:
         raise ValueError('CALLSAATHI_TELEPHONY must be simulated or twilio.')
+    if local_visit and (telephony != 'simulated' or db_path is None or owner_token != DEMO_TOKEN):
+        raise ValueError('Local visits require simulated telephony, a dedicated database and the local visit token.')
     bridge = None
 
     @asynccontextmanager
@@ -600,7 +606,7 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
         if configured_mode == 'live':
             if transcriber is None and not os.getenv('GROQ_API_KEY', '').strip():
                 raise ValueError('Live mode requires GROQ_API_KEY for Whisper transcription.')
-            if token == DEMO_TOKEN or len(token) < 32:
+            if not local_visit and (token == DEMO_TOKEN or len(token) < 32):
                 raise ValueError('Live mode requires a private CALLSAATHI_OWNER_TOKEN of at least 32 characters.')
         if provider is not None:
             app.state.provider = provider
@@ -612,10 +618,10 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
             raise ValueError('Live mode requires at least one configured conversation provider.')
         default_db = Path.home() / '.callsaathi' / 'callsaathi.sqlite3'
         app.state.store = Store(Path(db_path or os.getenv('CALLSAATHI_DB_PATH') or default_db))
-        if configured_mode == 'live' and app.state.store.is_new:
+        if configured_mode == 'live' and not local_visit and app.state.store.is_new:
             app.state.store.profile({'display_name': 'Owner', 'business_name': 'My business', 'approved_business_facts': {}})
         demo_mode = not app.state.provider.live
-        if (provider is None and demo_mode and app.state.store.is_new
+        if (provider is None and (demo_mode or local_visit) and app.state.store.is_new
                 and os.getenv('CALLSAATHI_SEED_DEMO', '1').strip() != '0'):
             seed_demo_history(app.state.store)
         app.state.owner_token = token
@@ -651,6 +657,20 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
                        allow_methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
                        allow_headers=['Authorization', 'Content-Type'])
 
+    if local_visit:
+        @app.middleware('http')
+        async def restrict_local_visit(request: Request, call_next):
+            hosts = {'127.0.0.1', 'localhost', '::1'}
+            origin = request.headers.get('origin')
+            if (request.client is None or request.client.host not in hosts
+                    or request.url.hostname not in hosts
+                    or any(header in request.headers for header in ('forwarded', 'x-forwarded-for', 'x-forwarded-host'))
+                    or (origin is not None and origin != f'{request.url.scheme}://{request.url.netloc}')):
+                return JSONResponse({'error': {'code': 'forbidden',
+                                               'message': 'This workspace is available only on this computer.'}},
+                                    status_code=403)
+            return await call_next(request)
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         return JSONResponse(status_code=422, content={
@@ -665,9 +685,11 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
         }
         return JSONResponse({'error': detail}, status_code=exc.status_code, headers=exc.headers)
 
-    @app.get('/api/health', response_model=PhoneHealth if telephony == 'twilio' else Health)
+    health_model = LocalVisitHealth if local_visit else PhoneHealth if telephony == 'twilio' else Health
+
+    @app.get('/api/health', response_model=health_model)
     def health(request: Request) -> Health:
-        return (PhoneHealth if bridge else Health)(mode=mode(request))
+        return health_model(mode=mode(request))
 
     @app.get('/api/profile', response_model=Profile, dependencies=[Owner])
     def profile(db: Database):
@@ -678,16 +700,27 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
         return db.profile(body.model_dump())
 
     def start_ai_call(request: Request, db: Store, caller_display: str, route: Route,
-                      contact_id: str | None = None, call_id: str | None = None) -> CallStart:
+                      contact_id: str | None = None, call_id: str | None = None, *,
+                      simulated: bool = False) -> CallStart:
         info = db.profile()
         provider = request.app.state.provider
+        business_name = info['business_name']
+        if (local_visit or not provider.live) and business_name == 'Demo Wholesale':
+            business_name = 'CallSaathi'
         facts = info['approved_business_facts']
         if route == 'take_message':
-            bot = Receptionist(info['business_name'], {}, MessageOnlyProvider(provider))
-            bot.greeting += ' I can take a short message for the owner.'
-            bot.history[0]['content'] = bot.greeting
+            bot = Receptionist(business_name, {}, MessageOnlyProvider(provider), message_only=True)
         else:
-            bot = Receptionist(info['business_name'], facts, provider)
+            bot = Receptionist(business_name, facts, provider)
+        if simulated:
+            introduction = f'Hello! I am the AI receptionist for {business_name}.'
+            if route == 'take_message':
+                introduction += ' The owner is unavailable. I can take a short message.'
+            bot.greeting = (introduction + ' Your words are processed by AI. '
+                            'May I record this conversation and save it for the owner?')
+        elif route == 'take_message':
+            bot.greeting += ' I can take a short message for the owner.'
+        bot.history[0]['content'] = bot.greeting
         call_id, token = request.app.state.registry.start(bot, caller_display, route, contact_id, call_id)
         return CallStart(call_id=call_id, route=route, call_token=token,
                          greeting=bot.greeting, language='en-IN', mode=mode(request))
@@ -696,16 +729,15 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
     def start_call(body: CallStartInput, request: Request, db: Database) -> CallStart:
         number = normalized_number(body.caller_number)
         route, display, contact_id = db.route_call(number)
-        if body.simulate_ringing and contact_id is None and route != 'block':
-            route = 'ring_owner'
-            if db.preferences()['unknown_ai_fallback']:
-                call_id = request.app.state.registry.ring(display)
-                return CallStart(call_id=call_id, route=route, call_token=None, greeting=None,
-                                 language=None, mode=mode(request), ringing_seconds=UNKNOWN_RING_SECONDS)
+        if (body.simulate_ringing and contact_id is None and route == 'ring_owner'
+                and db.preferences()['unknown_ai_fallback']):
+            call_id = request.app.state.registry.ring(display)
+            return CallStart(call_id=call_id, route=route, call_token=None, greeting=None,
+                             language=None, mode=mode(request), ringing_seconds=UNKNOWN_RING_SECONDS)
         if route in ('ring_owner', 'block'):
             return CallStart(call_id=new_id('call'), route=route, call_token=None,
                              greeting=None, language=None, mode=mode(request))
-        return start_ai_call(request, db, display, route, contact_id)
+        return start_ai_call(request, db, display, route, contact_id, simulated=body.simulate_ringing)
 
     @app.post('/api/calls/resolve-ringing', dependencies=[Owner])
     def resolve_ringing(body: ResolveRingingInput, request: Request, db: Database) -> CallStart:
@@ -713,7 +745,7 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
         if answered:
             return CallStart(call_id=body.call_id, route='ring_owner', call_token=None,
                              greeting=None, language=None, mode=mode(request))
-        return start_ai_call(request, db, display, 'ai_handle', call_id=body.call_id)
+        return start_ai_call(request, db, display, 'ai_handle', call_id=body.call_id, simulated=True)
 
     @app.post('/api/calls/message', responses={503: {'model': ErrorResponse}})
     def message(body: CallMessageInput, request: Request, credentials: Credentials) -> CallTurn:
@@ -909,6 +941,37 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
         except AudioError as exc:
             raise fail(exc.status, exc.code, str(exc)) from None
 
+    @app.post('/api/calls/{id}/recording', status_code=204,
+              openapi_extra={'requestBody': {'required': True, 'content': binary_audio}})
+    async def record_call_turn(call_id: PathId, request: Request, credentials: Credentials):
+        session = require_caller(request, credentials, call_id)
+
+        def check_consent():
+            check_expiry(session)
+            if session.bot is None or not session.bot.consent:
+                raise fail(409, 'conflict', 'Recording storage requires an active, consented call.')
+
+        def authorize_clip():
+            with session.lock:
+                check_consent()
+
+        def save_clip(blob, media_type):
+            pcm = decode_audio(blob, media_type, require_speech=False)
+            with session.lock:
+                check_consent()
+                # The closing reply can play after the final conversation turn.
+                request.app.state.registry.add_recording(session, media_type, blob, pcm)
+
+        try:
+            await run_in_threadpool(authorize_clip)
+            media_type = audio_type(request.headers.get('content-type', ''))
+            async with request.app.state.audio_slots:
+                blob = await receive_audio(request)
+                await run_in_threadpool(save_clip, blob, media_type)
+        except AudioError as exc:
+            raise fail(exc.status, exc.code, str(exc)) from None
+        return Response(status_code=204)
+
     @app.get('/api/calls/{id}/audio', response_class=Response, dependencies=[Owner],
              responses={200: {'content': binary_audio}})
     def call_audio(call_id: PathId, db: Database):
@@ -965,3 +1028,8 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
 
 
 app = create_app()
+
+
+def create_local_visit_app() -> FastAPI:
+    return create_app(Path(__file__).resolve().parent / 'data' / 'demo.sqlite3',
+                      owner_token=DEMO_TOKEN, local_visit=True)

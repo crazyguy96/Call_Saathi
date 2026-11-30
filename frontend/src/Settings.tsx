@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Bug, Check, ChevronDown, Download, Mic, Pencil, Plus, Settings2, Square } from 'lucide-react'
-import { errorText, formatDate, routes, type CallHandling, type Contact, type Group, type OwnerApi, type RulePreview, type Rules, type Settings as SettingsValue } from './api'
+import { errorText, formatDate, routes, type CallHandling, type Contact, type Group, type OwnerApi, type Route, type RulePreview, type Rules, type Settings as SettingsValue } from './api'
 import { Dialog, Empty, Loading, Problem, useRecorder, useResource } from './ui'
 import { BusinessProfile } from './BusinessProfile'
 
@@ -64,12 +64,12 @@ export function SettingsPage({ api, version, refresh, timezone, initialRule }: {
     finally { setSavingFallback(false) }
   }
 
-  async function toggleBusyMode(enabled: boolean) {
+  async function saveRouting(patch: Partial<Pick<Rules, 'busy_until' | 'default_route' | 'busy_route'>>) {
     if (!rules.data || ruleBusy) return
-    setRuleBusy('Saving busy mode…'); setBusyModeError('')
+    setRuleBusy('Saving call routing…'); setBusyModeError('')
     try {
-      const busy_until = enabled ? new Date(Date.now() + 60 * 60_000).toISOString() : null
-      rules.setData(await api.saveRules({ ...rules.data, busy_until }))
+      rules.setData(await api.saveRules({ ...rules.data, ...patch }))
+      setPreview(undefined)
       refresh()
     } catch (error) { setBusyModeError(errorText(error)) }
     finally { setRuleBusy('') }
@@ -90,11 +90,22 @@ export function SettingsPage({ api, version, refresh, timezone, initialRule }: {
       <Problem message={preferences.error || fallbackError} retry={preferences.error ? refresh : undefined} />
       {!preferences.data && !preferences.error && <Loading />}
       {preferences.data && <SettingSwitch label="Let AI answer unknown callers" checked={preferences.data.unknown_ai_fallback} disabled={savingFallback} onChange={enabled => void toggleFallback(enabled)}>
-        {preferences.data.unknown_ai_fallback ? 'In the simulator, AI takes unanswered calls after ' + preferences.data.unknown_ring_seconds + ' seconds.' : 'Unknown callers ring you only in the simulator.'} Blocked calls stay blocked.
+        {preferences.data.unknown_ai_fallback ? 'When an unknown caller is routed to ring you, AI answers after ' + preferences.data.unknown_ring_seconds + ' seconds.' : 'Unknown callers routed to ring you stay with you.'}
       </SettingSwitch>}
-      {rules.data && <SettingSwitch label="Busy mode" checked={busyMode} disabled={Boolean(ruleBusy)} onChange={enabled => void toggleBusyMode(enabled)}>
+      {rules.data && <SettingSwitch label="Busy mode" checked={busyMode} disabled={Boolean(ruleBusy)} onChange={enabled =>
+        void saveRouting({ busy_until: enabled ? new Date(Date.now() + 60 * 60_000).toISOString() : null })}>
         {busyMode && busyUntil ? 'On until ' + formatDate(busyUntil, timezone) + '.' : 'Turn on for one hour using your current busy route.'}
       </SettingSwitch>}
+      {rules.data && <div className="stack compact">
+        <label>Default call route<select value={rules.data.default_route} disabled={Boolean(ruleBusy)}
+          onChange={event => void saveRouting({ default_route: event.target.value as Route })}>
+          {Object.entries(routes).map(([route, label]) => <option key={route} value={route}>{label}</option>)}
+        </select></label>
+        <label>While busy<select value={rules.data.busy_route} disabled={Boolean(ruleBusy)}
+          onChange={event => void saveRouting({ busy_route: event.target.value as Route })}>
+          {Object.entries(routes).map(([route, label]) => <option key={route} value={route}>{label}</option>)}
+        </select></label>
+      </div>}
       <Problem message={busyModeError} />
     </section>
     <section className="panel">

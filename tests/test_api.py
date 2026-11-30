@@ -59,6 +59,20 @@ class ApiTests(unittest.TestCase):
         return self.enterContext(TestClient(create_app(self.database, provider=provider,
                                                        owner_token=DEMO_TOKEN, transcriber=transcriber)))
 
+    def test_local_visit_exposes_live_ai_only_on_same_origin_loopback(self):
+        with patch.dict(os.environ, {'CALLSAATHI_MODE': 'live', 'CALLSAATHI_TELEPHONY': 'simulated'}):
+            app = create_app(self.database, provider=SimpleNamespace(live=True),
+                             owner_token=DEMO_TOKEN, transcriber=whisper_stub(), local_visit=True)
+            with TestClient(app, base_url='http://127.0.0.1:3001', client=('127.0.0.1', 12345)) as client:
+                self.assertEqual(self.checked(client.get('/api/health')),
+                                 {'status': 'ok', 'mode': 'live', 'telephony': 'simulated', 'local_visit': True})
+                self.checked(client.get('/api/profile', headers={**OWNER, 'Origin': 'http://127.0.0.1:3001'}))
+                for headers in ({'Origin': 'https://example.com'}, {'Host': 'example.com'},
+                                {'X-Forwarded-For': '203.0.113.1'}):
+                    self.checked(client.get('/api/profile', headers={**OWNER, **headers}), 403)
+            with TestClient(app, base_url='http://127.0.0.1:3001', client=('203.0.113.1', 12345)) as client:
+                self.checked(client.get('/api/profile', headers=OWNER), 403)
+
     def checked(self, response, status=200):
         self.assertEqual(response.status_code, status, response.text)
         return response.json()
@@ -93,7 +107,7 @@ class ApiTests(unittest.TestCase):
         operations = {f'{method.upper()} {path}' for path, methods in paths.items() for method in methods}
         fixture = json.loads((Path(__file__).resolve().parents[1] / 'docs' / 'frontend_mocks.json').read_text(encoding='utf-8'))
         self.assertEqual(operations, set(fixture['operations']))
-        self.assertEqual(len(operations), 28)
+        self.assertEqual(len(operations), 29)
         pending = [(method, path) for path, methods in paths.items()
                    for method, operation in methods.items() if '501' in operation['responses']]
         self.assertEqual(pending, [])
@@ -704,6 +718,7 @@ class ApiTests(unittest.TestCase):
 
     def test_unknown_ring_timeout_and_contact_handling(self):
         client = self.connect()
+        Store(self.database).put_rules(dict(self.get_rules(client), default_route='ring_owner'))
         def start(number):
             return self.checked(client.post('/api/calls/start', headers=OWNER,
                                             json={'caller_number': number, 'simulate_ringing': True}))
@@ -733,6 +748,34 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(contact['effective_route'], 'ring_owner')
         known = start(NUMBER)
         self.assertEqual((known['route'], known['ringing_seconds']), ('ring_owner', None))
+
+    def test_simulated_call_follows_busy_route_and_changes_conversation(self):
+        client = self.connect()
+        unknown = '+13035550123'
+        def simulate(number=unknown):
+            return self.checked(client.post('/api/calls/start', headers=OWNER,
+                                json={'caller_number': number, 'simulate_ringing': True}))
+
+        rules = self.get_rules(client)
+        self.assertEqual(simulate()['route'], 'ai_handle')
+        due = time_string(datetime.now(timezone.utc) + timedelta(hours=1))
+        Store(self.database).put_rules(dict(rules, busy_route='take_message', busy_until=due))
+        started = simulate()
+        self.assertEqual(started['route'], 'take_message')
+        self.assertIn('The owner is unavailable.', started['greeting'])
+        self.assertIn('May I record', started['greeting'])
+        call_id = started['call_id']
+        caller = {'Authorization': 'Bearer ' + started['call_token']}
+        self.say(client, call_id, caller, 'yes')
+        self.say(client, call_id, caller, 'Jatin')
+        closing = self.say(client, call_id, caller, 'Please ask the owner to call me tomorrow.')
+        self.assertTrue(closing['closed'])
+        self.assertIn('Goodbye', closing['text'])
+        Store(self.database).put_rules(dict(rules, busy_route='block', busy_until=due))
+        self.assertEqual(simulate()['route'], 'block')
+        self.assertIsNone(simulate()['call_token'])
+        Store(self.database).put_rules(dict(rules, busy_route='block', busy_until=None))
+        self.assertEqual(simulate()['route'], 'ai_handle')
 
     def test_retention_preserves_selected_contact_and_deletes_related_data(self):
         client = self.connect()
@@ -972,6 +1015,33 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.end(client, call_id, caller)['analysis_status'], 'ready')
         self.checked(self.upload(client, clip, call_id=call_id, headers=caller, save=True), 409)
         self.checked(client.get(audio_path, headers=caller), 403)
+
+    def test_independent_simulation_recording_saves_both_voices_in_order(self):
+        def broken_transcription(_):
+            raise AssertionError('Saving a clip must not call transcription.')
+
+        client = self.connect(transcriber=SimpleNamespace(transcribe=broken_transcription))
+        call_id, caller = self.start(client)
+        path = f'/api/calls/{call_id}'
+        def clip(pcm, headers=caller):
+            return client.post(path + '/recording', content=wav_bytes([pcm]),
+                               headers={**headers, 'Content-Type': 'audio/wav'})
+
+        clips = [tone_pcm(280), tone_pcm(380), tone_pcm(490)]
+        self.checked(clip(clips[0]), 409)
+        self.checked(clip(clips[0], OWNER), 403)
+        self.say(client, call_id, caller, 'yes')
+        self.assertEqual(clip(clips[0]).status_code, 204)
+        self.assertEqual(clip(clips[1]).status_code, 204)
+        self.say(client, call_id, caller, 'My name is Jatin. Please call me tomorrow.')
+        self.assertTrue(self.say(client, call_id, caller, 'no')['closed'])
+        self.assertEqual(clip(clips[2]).status_code, 204)
+        self.end(client, call_id, caller)
+        playback = client.get(path + '/audio', headers=OWNER)
+        self.assertEqual(playback.status_code, 200)
+        with wave.open(BytesIO(playback.content)) as received:
+            self.assertEqual(received.readframes(received.getnframes()), b''.join(clips))
+        self.checked(clip(clips[0]), 409)
 
     def test_multi_turn_playback_is_valid_and_recording_deletion_keeps_transcript(self):
         client = self.connect(transcriber=whisper_stub())

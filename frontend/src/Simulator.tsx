@@ -22,11 +22,12 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
   const [closed, setClosed] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
+  const [recordingError, setRecordingError] = useState('')
+  const audioUploads = useRef(Promise.resolve())
   const [receipt, setReceipt] = useState<CallEnd>()
   const [answered, setAnswered] = useState(false)
   const [seconds, setSeconds] = useState(0)
   const [phase, setPhase] = useState<Phase>('paused')
-  const [demoLanguage, setDemoLanguage] = useState('en-IN')
   const [retry, setRetry] = useState<'listen' | 'replay'>('listen')
   const lastReply = useRef<SpokenReply | null>(null)
   const revision = useRef(0)
@@ -39,6 +40,7 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
   const recorder = useRecorder(true)
   const browserVoice = useBrowserVoice()
   const contacts = useResource(api.contacts, 0)
+  const settings = useResource(api.settings, 0)
   const currentMode = call?.mode ?? mode
   const canRecord = typeof navigator.mediaDevices?.getUserMedia === 'function' && typeof MediaRecorder !== 'undefined'
   const hasCaller = Boolean(call?.call_token)
@@ -51,13 +53,16 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
     if (!listening) return
     const microphoneError = recorder.error || browserVoice.error
     if (microphoneError) {
-      setError(microphoneError)
-      setPhase('paused')
+      revision.current++
+      void recorder.stop()
+      browserVoice.cancel()
+      pause(microphoneError)
     }
   }, [listening, recorder.error, browserVoice.error])
 
-  useTurnDetection(listening ? recorder.stream : undefined, meter, speech.prepare, recorder.stop, reason => {
-    recorder.cancel()
+  useTurnDetection(listening && currentMode === 'live' ? recorder.stream : undefined, meter, speech.prepare, recorder.stop, reason => {
+    revision.current++
+    void recorder.stop()
     pause(reason)
   })
 
@@ -90,24 +95,44 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
       }
     }
 
-    if (session.mode === 'live' && canRecord) {
-      void recorder.start(async clip => {
+    const lastLanguage = lastReply.current?.language
+    const language = lastLanguage && lastLanguage !== 'mixed' && hasConsent ? lastLanguage
+      : settings.data?.preferred_language === 'mixed' ? 'en-IN' : settings.data?.preferred_language ?? 'en-IN'
+    let transcript = ''
+    void recorder.start(async clip => {
+      if (hasConsent) await saveClip(session, clip)
+      if (revision.current !== turn) return
+      if (session.mode === 'scripted_demo') {
+        if (transcript) await send(transcript, language)
+        return
+      }
+      setPhase('thinking')
+      try {
+        const result = await caller.transcribe(clip, false)
+        await send(result.text, result.language)
+      } catch (cause) {
+        if (revision.current === turn) pause(errorText(cause))
+      }
+    }).then(stream => {
+      if (!stream || revision.current !== turn || session.mode !== 'scripted_demo') return
+      browserVoice.start(language, text => {
         if (revision.current !== turn) return
+        transcript = text
         setPhase('thinking')
-        try {
-          const result = await caller.transcribe(clip, hasConsent)
-          await send(result.text, result.language)
-        } catch (cause) {
-          if (revision.current === turn) pause(errorText(cause))
-        }
-      })
-    } else if (browserVoice.available) {
-      const fallback = lastReply.current?.language
-      const language = session.mode === 'live' && fallback && fallback !== 'mixed' ? fallback : demoLanguage
-      browserVoice.start(language, transcript => void send(transcript, language))
-    } else {
-      pause('Microphone input is unavailable in this browser.')
-    }
+        void recorder.stop()
+      }, stream.getAudioTracks()[0])
+    })
+
+  }
+
+  function saveClip(session: CallStart, clip: Blob) {
+    const token = session.call_token
+    if (!token) return
+    audioUploads.current = audioUploads.current.then(async () => {
+      try { await callerApi(session.call_id, token).saveAudio(clip) }
+      catch (cause) { setRecordingError('Part of the recording could not be saved. ' + errorText(cause)) }
+    })
+    return audioUploads.current
   }
 
   function play(session: CallStart, reply: SpokenReply, hasConsent: boolean) {
@@ -117,10 +142,10 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
     setPhase('speaking')
     speech.speak(reply.text, reply.language, reply.fallback, played => {
       if (revision.current !== turn) return
-      if (reply.endsCall) void finish(session)
+      if (reply.endsCall && played) void finish(session)
       else if (played) listen(session, hasConsent)
       else pause('The voice could not play. Replay the reply to continue.', 'replay')
-    })
+    }, hasConsent ? clip => { void saveClip(session, clip) } : undefined)
   }
 
   function showSession(session: CallStart) {
@@ -162,6 +187,10 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
   async function start(event: FormEvent) {
     event.preventDefault()
     if (busy || !number.trim()) return
+    if (!canRecord || (currentMode === 'scripted_demo' && !browserVoice.available)) {
+      setError('This browser cannot record and recognize a simulated call. Open the preview in Chrome with microphone access.')
+      return
+    }
     speech.prepare()
     setBusy('Routing call…')
     setError('')
@@ -177,13 +206,16 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
     revision.current++
     setClosed(true)
     browserVoice.cancel()
-    recorder.cancel()
     speech.stop()
     setBusy('Ending call…')
     setError('')
     try {
+      await recorder.stop()
+      recorder.cancel()
+      await audioUploads.current
       const end = await callerApi(session.call_id, session.call_token).end()
       setReceipt(end)
+      if (end.status === 'discarded') setRecordingError('')
       if (end.analysis_status !== 'failed') setCall(current => current && { ...current, call_token: null })
       onFinish()
     } catch (cause) { setError(errorText(cause)) }
@@ -199,16 +231,13 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
 
   return <Dialog title="Simulated call" close={close} locked={Boolean(busy || (hasCaller && !closed))}>
     <div className="dialog-body">
-      {!hasCaller && !receipt && <p className="muted mode-caption">{currentMode === 'live' ? 'Live AI' : 'Key-free demo'}</p>}
+      {!hasCaller && !receipt && <p className="muted mode-caption">{currentMode === 'live' ? 'Live AI' : 'Simulated calls'}</p>}
       {!call && <form onSubmit={start} className="stack">
-        <p>{currentMode === 'live' ? 'Choose a saved contact or enter a phone number to start a voice call.' : 'Choose a demo caller or enter a phone number to start a voice call.'}</p>
+        <p>{currentMode === 'live' ? 'Choose a saved contact or enter a phone number to start a voice call.' : 'Choose a sample caller or enter a phone number to start a voice call.'}</p>
         {currentMode === 'live' ? Boolean(contacts.data?.length) && <label>Saved contact<select value={contacts.data?.some(contact => contact.number === number) ? number : ''} disabled={Boolean(busy)} onChange={event => setNumber(event.target.value)}>
           <option value="">Choose a contact</option>{contacts.data?.map(contact => <option key={contact.contact_id} value={contact.number}>{contact.name}</option>)}
         </select></label> : <div className="actions">{demoContacts.map(contact => <button className="secondary" type="button" key={contact.number} disabled={Boolean(busy)} aria-pressed={number === contact.number} onClick={() => setNumber(contact.number)}>{contact.name}</button>)}</div>}
         <label>Caller phone number<input value={number} onChange={event => setNumber(event.target.value)} type="tel" autoComplete="off" placeholder="+12025550102" required /></label>
-        {currentMode === 'scripted_demo' && <label>Speaking language<select value={demoLanguage} disabled={Boolean(busy)} onChange={event => setDemoLanguage(event.target.value)}>
-          <option value="en-IN">English (India)</option><option value="hi-IN">Hindi</option>
-        </select></label>}
         <button className="primary" disabled={Boolean(busy) || !number.trim()}><PhoneIncoming size={18} /> Start simulated call</button>
       </form>}
       {call && !hasCaller && !receipt && <div className="panel route-result">
@@ -228,6 +257,7 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
             } as CSSProperties} />)}
           </div>
           <p className="assistant-status" role="status">{voiceStatus}</p>
+          {consent && <span className="muted">Recording this call</span>}
           <div className="actions">
             {phase === 'paused' && <button className="secondary" onClick={() => {
               if (retry === 'replay' && lastReply.current) play(call, lastReply.current, consent)
@@ -251,6 +281,7 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
       </div>}
       {busy && <Loading text={busy} />}
       <Problem message={error} />
+      <Problem message={recordingError} />
     </div>
   </Dialog>
 }

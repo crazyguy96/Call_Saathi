@@ -158,7 +158,7 @@ export function CallRecord({ id, api, version, refresh, timezone, back, ask }: {
       {data.analysis_status === 'failed' && <Problem message="Call analysis failed. The saved transcript is still available." />}
       {data.analysis_status === 'skipped' && <p className="muted">No recap was generated for this call.</p>}
       <section className="panel"><h2>Raw recording</h2>{data.has_audio ? <>
-        {clip && <audio key={clip} controls src={clip} aria-label="Raw caller recording" />}
+        {clip && <audio key={clip} controls src={clip} aria-label="Call recording" />}
         <div className="actions">{!clip && <button className="secondary" disabled={Boolean(busy)} onClick={() => void play()}><Headphones size={17} /> Load recording</button>}
           <button className="secondary danger" disabled={Boolean(busy)} onClick={() => { setActionError(''); setConfirm(true) }}><Trash2 size={17} /> Delete recording</button>
         </div>
@@ -228,11 +228,10 @@ export function PriorityAlerts({ api, version, items, tasks, error, taskError, t
     {(urgentCalls.length > 0 || urgentTasks.length > 0) && <ul className="record-list">
       {urgentCalls.map(item => {
         const call = item.call_id ? callsById.get(item.call_id) : undefined
-        const demo = item.body.startsWith('Scripted demo. ')
         return <li key={item.notification_id}>
         <button className="record-item" disabled={!item.call_id} onClick={() => { if (item.call_id) openCall(item.call_id) }}>
           <span className="record-icon alert-icon"><PhoneIncoming size={19} /></span>
-          <span className="record-content"><span className="record-title">{call?.caller_display || 'Caller'}</span><span className="record-summary">{demo ? item.body.slice('Scripted demo. '.length) : item.body}</span><span className="record-meta"><span>Urgent caller report</span> · {formatDate(call?.occurred_at ?? item.created_at, timezone)}{demo ? ' · Scripted demo' : ''}</span></span>
+          <span className="record-content"><span className="record-title">{call?.caller_display || 'Caller'}</span><span className="record-summary">{item.body}</span><span className="record-meta"><span>Urgent caller report</span> · {formatDate(call?.occurred_at ?? item.created_at, timezone)}</span></span>
           <ChevronRight size={18} className="muted" />
         </button>
       </li>})}

@@ -66,7 +66,7 @@ def _matches_container(blob: bytes, media_type: str) -> bool:
     return blob[4:8] == b'ftyp'
 
 
-def decode_audio(blob: bytes, media_type: str) -> bytes:
+def decode_audio(blob: bytes, media_type: str, *, require_speech: bool = True) -> bytes:
     """Return validated mono 16 kHz PCM from a seekable, memory-only source."""
     if len(blob) > MAX_AUDIO_BYTES:
         raise oversized()
@@ -104,18 +104,23 @@ def decode_audio(blob: bytes, media_type: str) -> bytes:
             raise
         raise unclear('The audio file could not be decoded. Try recording it again.') from None
 
+    if not pcm:
+        raise unclear('The recording contains no audio.')
+    if not require_speech and sys.byteorder == 'little':
+        return bytes(pcm)
     samples = array('h')
     samples.frombytes(pcm)
-    if len(samples) < SAMPLE_RATE // 4:
+    if require_speech and len(samples) < SAMPLE_RATE // 4:
         raise unclear('Record at least a quarter second of clear speech.')
     # PyAV emits native-endian s16. WAV requires little-endian PCM.
     if sys.byteorder != 'little':
         samples.byteswap()
         pcm = bytearray(samples.tobytes())
         samples.byteswap()
-    mean = sum(samples) / len(samples)
-    if sum((value - mean) ** 2 for value in samples) / len(samples) < 60 ** 2:
-        raise unclear('The recording is silent or too quiet. Speak closer to the microphone.')
+    if require_speech:
+        mean = sum(samples) / len(samples)
+        if sum((value - mean) ** 2 for value in samples) / len(samples) < 60 ** 2:
+            raise unclear('The recording is silent or too quiet. Speak closer to the microphone.')
     return bytes(pcm)
 
 

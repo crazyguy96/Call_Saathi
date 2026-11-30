@@ -3,7 +3,7 @@ export type Route = 'ring_owner' | 'ai_handle' | 'take_message' | 'block'
 export type Priority = 'low' | 'normal' | 'high'
 export type Group = 'family' | 'customer' | 'other'
 export type AnalysisStatus = 'pending' | 'ready' | 'failed' | 'skipped'
-export type Health = { status: 'ok'; mode: Mode; telephony: 'simulated' | 'twilio' }
+export type Health = { status: 'ok'; mode: Mode; telephony: 'simulated' | 'twilio'; local_visit?: true }
 export type CallHandling = 'rules' | 'ring_owner' | 'ai_handle'
 export type Contact = { contact_id: string; name: string; number: string; group: Group; call_handling?: CallHandling; keep_history?: boolean; effective_route: Route }
 export type Rules = {
@@ -96,24 +96,38 @@ export function ownerApi(token: string) {
   const get = <T>(path: string, signal?: AbortSignal) => request<T>(path, { token, signal })
   const list = <T>(path: string, signal?: AbortSignal) => get<{ items: T[] }>(path, signal).then(result => result.items)
   const write = <T>(method: string, path: string, body?: unknown) => request<T>(path, { token, method, body })
+  const sampleWorkspace = token === demoToken
+  const sampleName = (name: string) => name.replace(/ \(Demo (Customer|Family)\)$/, '')
+  const sampleRecap = (summary: string) => summary.replace(/^Scripted demo\. /, '')
+  const formatCall = <T extends CallRow>(call: T): T => sampleWorkspace ? {
+    ...call,
+    caller_display: call.caller_display && sampleName(call.caller_display),
+    summary: call.summary && sampleRecap(call.summary),
+  } : call
   return {
-    calls: (query = '', signal?: AbortSignal) => list<CallRow>('/calls' + (query ? '?q=' + id(query) : ''), signal),
-    call: (key: string, signal?: AbortSignal) => get<CallDetail>('/calls/' + id(key), signal),
+    calls: (query = '', signal?: AbortSignal) => list<CallRow>('/calls' + (query ? '?q=' + id(query) : ''), signal).then(items => items.map(formatCall)),
+    call: (key: string, signal?: AbortSignal) => get<CallDetail>('/calls/' + id(key), signal).then(formatCall),
     review: (key: string, reviewed: boolean) => write<CallRow>('PATCH', '/calls/' + id(key), { reviewed }),
     recording: (key: string, signal?: AbortSignal) => request<Blob>('/calls/' + id(key) + '/audio', { token, signal, audio: true }),
     deleteRecording: (key: string) => write<void>('DELETE', '/calls/' + id(key) + '/audio?confirm=true'),
     start: (caller_number: string) => write<CallStart>('POST', '/calls/start', { caller_number, simulate_ringing: true }),
     resolveRinging: (call_id: string, answered: boolean) => write<CallStart>('POST', '/calls/resolve-ringing', { call_id, answered }),
-    inbox: (signal?: AbortSignal) => list<Notification>('/inbox', signal),
+    inbox: (signal?: AbortSignal) => list<Notification>('/inbox', signal).then(items => sampleWorkspace ? items.map(item => item.kind === 'call_recap'
+      ? { ...item, body: sampleRecap(item.body) } : item) : items),
     reminders: (signal?: AbortSignal) => list<Reminder>('/reminders', signal),
     tasks: (signal?: AbortSignal) => list<Task>('/tasks', signal),
     updateTask: (key: string, body: Partial<Pick<Task, 'status' | 'due_at'>>) => write<Task>('PATCH', '/tasks/' + id(key), body),
-    contacts: (signal?: AbortSignal) => list<Contact>('/contacts', signal),
+    contacts: (signal?: AbortSignal) => list<Contact>('/contacts', signal).then(items => sampleWorkspace
+      ? items.map(item => ({ ...item, name: sampleName(item.name) })) : items),
     saveContact: (contact: Omit<Contact, 'contact_id' | 'effective_route'> & { contact_id?: string }) => write<Contact>('PUT', '/contacts', contact),
     settings: (signal?: AbortSignal) => get<Settings>('/settings', signal),
     setLanguage: (preferred_language: string) => write<Settings>('PUT', '/settings', { preferred_language }),
     setUnknownFallback: (unknown_ai_fallback: boolean) => write<Settings>('PUT', '/settings', { unknown_ai_fallback }),
-    profile: (signal?: AbortSignal) => get<Profile>('/profile', signal),
+    profile: (signal?: AbortSignal) => get<Profile>('/profile', signal).then(profile => sampleWorkspace ? {
+      ...profile,
+      display_name: profile.display_name === 'Demo Owner' ? 'Workspace owner' : profile.display_name,
+      business_name: profile.business_name === 'Demo Wholesale' ? 'CallSaathi' : profile.business_name,
+    } : profile),
     saveProfile: (profile: Pick<Profile, 'display_name' | 'business_name' | 'approved_business_facts'>) => write<Profile>('PUT', '/profile', profile),
     rules: (signal?: AbortSignal) => get<Rules>('/rules', signal),
     parseRules: (text: string) => write<RulePreview>('POST', '/rules/parse', { text }),
@@ -130,6 +144,7 @@ export function callerApi(call_id: string, token: string) {
   return {
     message: (text: string) => post<CallTurn>('/calls/message', { call_id, text }),
     end: () => post<CallEnd>('/calls/end', { call_id }),
+    saveAudio: (blob: Blob) => post<void>('/calls/' + id(call_id) + '/recording', blob),
     transcribe: (blob: Blob, consent: boolean) => post<Transcription>(
       '/audio/transcribe?call_id=' + id(call_id) + '&save_recording=' + consent, blob,
     ),
