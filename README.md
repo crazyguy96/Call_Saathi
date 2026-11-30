@@ -56,20 +56,6 @@ docker compose up --build -d --wait
 
 Compose uses the root backend [Dockerfile](Dockerfile) and the [frontend Dockerfile](frontend/Dockerfile). It serves the app through Nginx and proxies `/api` to FastAPI. The default website is on port 3000. A live `.env` selects live mode and the configured ports. Stop any native launchers occupying those ports first. Docker stores its database in the `callsaathi_data` volume. The native launcher uses the existing files in `data/`.
 
-## Netlify live deployment
-
-Netlify builds the browser app using [netlify.toml](netlify.toml). Run the supplied backend Docker image on a host with HTTPS and a persistent volume at `/data`. Run one backend replica so all turns in an active call reach the same process. Set these variables on the backend host:
-
-| Variable | Value |
-| --- | --- |
-| `CALLSAATHI_MODE` | `live` |
-| `GROQ_API_KEY` | Existing private Groq key |
-| `CALLSAATHI_OWNER_TOKEN` | Private sign-in token of at least 32 characters |
-| `CALLSAATHI_SEED_DEMO` | `0` |
-| `CALLSAATHI_CORS_ORIGINS` | Exact Netlify site origin, for example `https://your-site.netlify.app` |
-
-Set `VITE_API_BASE_URL` in Netlify to the backend HTTPS origin and redeploy. The landing page can publish before the backend is connected. The workspace and call simulator become available once the backend is configured. Requests go directly to the backend so longer AI turns and audio transfers can complete. The backend image uses eSpeak NG for hosted audio. The site uses the owner token for sign-in.
-
 ## Project layout
 
 | Path | Contents |

@@ -58,7 +58,7 @@ export type CallEnd = { call_id: string; status: 'completed' | 'discarded'; anal
 export type Transcription = { text: string; language: string | null; saved: boolean; mode: Mode }
 
 export const demoToken = 'callsaathi-local-demo'
-const apiBase = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, '') ?? ''
+const apiBase = (import.meta as ImportMeta & { env: { VITE_API_BASE_URL?: string } }).env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? ''
 const id = encodeURIComponent
 
 export class ApiError extends Error {
@@ -69,9 +69,6 @@ export const errorText = (error: unknown) => error instanceof Error ? error.mess
 type Request = { method?: string; body?: unknown; token?: string; signal?: AbortSignal; audio?: boolean }
 
 async function request<T>(path: string, { method = 'GET', body, token, signal, audio }: Request = {}): Promise<T> {
-  if (import.meta.env.VITE_CALLSAATHI_NETLIFY === '1' && !apiBase) {
-    throw new ApiError('The live AI backend has not been connected to this site yet.', 503)
-  }
   const headers = new Headers()
   if (token) headers.set('Authorization', 'Bearer ' + token)
   if (body !== undefined) headers.set('Content-Type', body instanceof Blob ? body.type : 'application/json')

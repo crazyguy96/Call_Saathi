@@ -4,7 +4,6 @@
 *.pem
 *.key
 .venv/
-.netlify/
 venv/
 frontend/node_modules/
 frontend/dist/
