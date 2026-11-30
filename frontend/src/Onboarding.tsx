@@ -59,41 +59,6 @@ function CallPreview({ step = 1 }: { step?: number }) {
   </div>
 }
 
-export function Landing({ start }: { start: () => void }) {
-  return <div className="entry landing">
-    <header className="entry-header entry-frame">
-      <Brand />
-      <nav aria-label="Public navigation">
-        <a className="entry-nav-link" href="#how-it-works">How it works</a>
-        <button className="entry-button entry-outline" onClick={start}>Sign in <ArrowRight size={16} /></button>
-      </nav>
-    </header>
-    <main id="landing-content" className="entry-frame">
-      <section className="landing-hero" aria-labelledby="landing-title">
-        <div className="landing-copy">
-          <p className="entry-kicker"><span />AI receptionist</p>
-          <h1 id="landing-title">Miss a call.<br /><em>Keep the conversation.</em></h1>
-          <p className="landing-intro">CallSaathi answers when you’re away, then turns caller messages into clear recaps, tasks, and reminders.</p>
-          <div className="landing-actions">
-            <button className="entry-button entry-primary" onClick={start}>Get started <ArrowRight size={19} /></button>
-            <a className="entry-nav-link" href="#how-it-works">See how it works <ChevronRight size={17} /></a>
-          </div>
-        </div>
-        <CallPreview />
-      </section>
-      <section className="landing-how" id="how-it-works" aria-labelledby="how-title">
-        <h2 id="how-title">How it works</h2>
-        <ol className="landing-steps">
-          {steps.map(({ title, description, icon: Icon }) => <li key={title}>
-            <span className="entry-feature-icon"><Icon size={20} aria-hidden="true" /></span>
-            <h3>{title}</h3><p>{description}</p>
-          </li>)}
-        </ol>
-      </section>
-    </main>
-  </div>
-}
-
 function PageHeading({ children }: { children: string }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { heading.current?.focus() }, [children])

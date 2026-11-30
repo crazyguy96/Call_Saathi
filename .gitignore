@@ -27,3 +27,5 @@ recordings/
 *.zip
 *.mp3
 !frontend/heart-reference.wav
+!frontend/src/assets/landing-standard.mp3
+!frontend/src/assets/landing-busy.mp3

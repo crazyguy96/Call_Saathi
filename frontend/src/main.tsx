@@ -3,7 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { Bell, CalendarClock, ChevronDown, Headphones, HelpCircle, LogOut, MessageSquare, Phone, PhoneIncoming, Settings2, Sparkles } from 'lucide-react'
 import { errorText, formatDate, health, ownerApi, type CallDetail, type Profile } from './api'
 import { AssistantPage } from './Assistant'
-import { Landing, SignIn, Walkthrough } from './Onboarding'
+import { SignIn, Walkthrough } from './Onboarding'
+import { Landing } from './Landing'
 import { CallHistory, CallRecord, Inbox, PriorityAlerts, ReminderList, TaskCard, TaskSummary, TasksPanel, dateKey, isUrgentToday } from './Records'
 import { SettingsPage } from './Settings'
 import { Simulator } from './Simulator'
@@ -222,7 +223,7 @@ function Workspace() {
 
   if (session) return <App session={session} signOut={home} initialSimulation={simulate} />
   if (entry) return <SignIn connect={connect} back={home} />
-  return <Landing start={() => setEntry(true)} />
+  return <Landing start={tryCall => { setSimulate(tryCall); setEntry(true) }} />
 }
 
 createRoot(document.getElementById('root')!).render(<Workspace />)
