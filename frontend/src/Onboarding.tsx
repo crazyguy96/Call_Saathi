@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleCheck, Eye, EyeOff, FileText, LockKeyhole, Phone, PhoneIncoming } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bell, Check, ChevronRight, CircleCheck, Eye, EyeOff, FileText, LockKeyhole, Phone, PhoneIncoming, UserRound } from 'lucide-react'
 import { ApiError, demoToken, errorText, health, ownerApi } from './api'
 import brandMark from './assets/callsaathi-mark.png'
-import { Problem, useResource } from './ui'
+import { Loading, Problem, useResource } from './ui'
 import './onboarding.css'
 
 const steps = [
@@ -33,7 +33,7 @@ function Brand({ onClick }: { onClick?: () => void }) {
   </a>
 }
 
-function CallPreview({ step = 1 }: { step?: number }) {
+function CallPreview({ step }: { step: number }) {
   return <div className="entry-preview" aria-label="Example CallSaathi call">
     <div className="preview-card">
       <div className="preview-header"><span><span className="preview-dot" />CallSaathi workspace</span><small>Example</small></div>
@@ -65,67 +65,119 @@ function PageHeading({ children }: { children: string }) {
   return <h1 ref={heading} tabIndex={-1}>{children}</h1>
 }
 
-export function SignIn({ back, connect, notice = '' }: {
+export type Visit = { name: string; role: string }
+
+const visitCode = '123456'
+
+const roles = ['Business owner', 'Independent professional', 'Student', 'Personal use', 'Other']
+
+export function SignIn({ back, connect }: {
   back: () => void
-  connect: (token: string) => Promise<void>
-  notice?: string
+  connect: (token: string, visit?: Visit) => Promise<void>
 }) {
+  const [name, setName] = useState('')
+  const [role, setRole] = useState('')
+  const [phone, setPhone] = useState('')
+  const [code, setCode] = useState('')
+  const [confirmingPhone, setConfirmingPhone] = useState(false)
   const [token, setToken] = useState('')
   const [visible, setVisible] = useState(false)
-  const [busy, setBusy] = useState<'owner' | 'demo' | null>(null)
-  const [error, setError] = useState(notice)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const server = useResource(health, refresh)
-  const demoAvailable = server.data?.mode === 'scripted_demo'
+  const demo = server.data?.mode === 'scripted_demo' || server.data?.local_visit === true
+  const canSubmit = demo
+    ? confirmingPhone ? code.length === 6 : !!name.trim() && roles.includes(role) && !!phone.trim()
+    : !!token.trim()
 
-  async function signIn(value: string, kind: 'owner' | 'demo') {
-    setBusy(kind)
+  function changeNumber() {
+    setCode('')
     setError('')
-    try { await connect(value) }
-    catch (issue) {
-      setError(issue instanceof ApiError && [401, 403].includes(issue.status)
-        ? kind === 'demo' ? 'Demo access is disabled on this server.' : 'That owner access key was not accepted. Check it and try again.'
-        : errorText(issue))
-    } finally { setBusy(null) }
+    setConfirmingPhone(false)
   }
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!busy && token.trim()) void signIn(token.trim(), 'owner')
+    if (busy || !server.data || !canSubmit) return
+    setError('')
+    if (demo && !confirmingPhone) {
+      const normalized = phone.trim().replace(/[ ().-]/g, '')
+      if (!/^\+?[0-9]{7,15}$/.test(normalized)) {
+        setError('Enter a phone number with 7 to 15 digits, including the country code if needed.')
+        return
+      }
+      setConfirmingPhone(true)
+      return
+    }
+    if (demo && code !== visitCode) {
+      setError('That code doesn’t match. Try again.')
+      return
+    }
+    setBusy(true)
+    try {
+      await connect(demo ? demoToken : token.trim(), demo ? { name: name.trim(), role } : undefined)
+    } catch (issue) {
+      setError(issue instanceof ApiError && [401, 403].includes(issue.status)
+        ? demo ? 'Workspace access is unavailable on this server.' : 'That owner access key was not accepted. Check it and try again.'
+        : errorText(issue))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return <div className="entry entry-flow">
     <header className="entry-header entry-frame">
       <Brand onClick={() => { if (!busy) back() }} />
-      <button className="entry-button entry-outline" onClick={back} disabled={!!busy}><ArrowLeft size={17} /> Back to home</button>
+      <button className="entry-button entry-outline" onClick={back} disabled={busy}><ArrowLeft size={17} /> Back to home</button>
     </header>
-    <main className="entry-frame entry-flow-body">
+    <main className="entry-frame entry-flow-body entry-access-body">
       <section className="entry-form-card">
-        <span className="entry-feature-icon"><LockKeyhole size={22} aria-hidden="true" /></span>
-        <PageHeading>Sign in to CallSaathi</PageHeading>
-        <p>Enter your workspace’s owner access key.</p>
-        <form onSubmit={submit} className="entry-sign-in">
-          <label htmlFor="owner-access-key">Owner access key</label>
-          <div className="entry-password">
-            <input id="owner-access-key" type={visible ? 'text' : 'password'} autoComplete="off"
-              autoCapitalize="none" spellCheck={false} required value={token} disabled={!!busy}
-              onChange={event => setToken(event.target.value)} aria-describedby="access-hint" />
-            <button type="button" aria-label={visible ? 'Hide access key' : 'Show access key'}
-              onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={20} /> : <Eye size={20} />}</button>
-          </div>
-          <small id="access-hint">Ask your workspace administrator for the key. If you set up this server, use CALLSAATHI_OWNER_TOKEN from your .env.</small>
-          <Problem message={error} />
-          <button className="entry-button entry-primary" disabled={!!busy || !token.trim()}>{busy === 'owner' ? 'Signing in…' : 'Sign in'} <ArrowRight size={18} /></button>
-        </form>
-        {demoAvailable && <div className="entry-demo">
-          <button className="entry-button entry-outline" disabled={!!busy} onClick={() => void signIn(demoToken, 'demo')}>
-            {busy === 'demo' ? 'Opening demo…' : 'Try the demo'} <ChevronRight size={18} />
-          </button>
-          <p>Explore a sample workspace without entering a key.</p>
-        </div>}
-        <Problem message={server.error} retry={() => setRefresh(count => count + 1)} />
+        {server.data ? <>
+          <span className="entry-feature-icon">{demo ? <UserRound size={22} aria-hidden="true" /> : <LockKeyhole size={22} aria-hidden="true" />}</span>
+          <PageHeading>{demo ? confirmingPhone ? 'Enter your code' : 'Enter CallSaathi' : 'Sign in to CallSaathi'}</PageHeading>
+          <p>{demo
+            ? confirmingPhone ? <>Your sign-in code is <strong>{visitCode}</strong>.</> : 'Enter your name, role, and phone number for this visit.'
+            : 'Enter your workspace’s owner access key.'}</p>
+          <form onSubmit={submit} className="entry-sign-in" autoComplete="off">
+            {demo ? confirmingPhone ? <>
+              <label htmlFor="visit-code">One-time code</label>
+              <input id="visit-code" type="text" inputMode="numeric" maxLength={6} value={code}
+                onChange={event => setCode(event.target.value.replace(/[^0-9]/g, ''))} required disabled={busy} />
+            </> : <>
+              <label htmlFor="visit-name">Name</label>
+              <input id="visit-name" value={name} onChange={event => setName(event.target.value)} maxLength={80} required disabled={busy} />
+              <label htmlFor="visit-role">Role</label>
+              <select id="visit-role" value={role} onChange={event => setRole(event.target.value)} required disabled={busy}>
+                <option value="" disabled>Choose a role</option>
+                {roles.map(option => <option key={option}>{option}</option>)}
+              </select>
+              <label htmlFor="visit-phone">Phone number</label>
+              <input id="visit-phone" type="tel" value={phone} onChange={event => setPhone(event.target.value)}
+                placeholder="+91 98765 43210" maxLength={30} required disabled={busy} />
+            </> : <>
+              <label htmlFor="owner-access-key">Owner access key</label>
+              <div className="entry-password">
+                <input id="owner-access-key" type={visible ? 'text' : 'password'} autoCapitalize="none" spellCheck={false}
+                  required value={token} disabled={busy} onChange={event => setToken(event.target.value)} aria-describedby="access-hint" />
+                <button type="button" aria-label={visible ? 'Hide access key' : 'Show access key'}
+                  onClick={() => setVisible(!visible)}>{visible ? <EyeOff size={20} /> : <Eye size={20} />}</button>
+              </div>
+              <small id="access-hint">Use the owner access key configured for this private workspace.</small>
+            </>}
+            <Problem message={error} />
+            <button className="entry-button entry-primary" disabled={busy || !canSubmit}>
+              {busy ? 'Opening workspace…' : demo ? confirmingPhone ? 'Enter workspace' : 'Get code' : 'Sign in'} <ArrowRight size={18} />
+            </button>
+            {demo && confirmingPhone && <button type="button" className="entry-button entry-outline"
+              onClick={changeNumber} disabled={busy}>Change phone number</button>}
+          </form>
+        </> : <>
+          <PageHeading>Open CallSaathi</PageHeading>
+          {server.error ? <Problem message={server.error} retry={() => setRefresh(count => count + 1)} />
+            : <Loading text="Connecting to the workspace…" />}
+        </>}
       </section>
-      <div className="entry-flow-preview"><CallPreview /></div>
     </main>
   </div>
 }

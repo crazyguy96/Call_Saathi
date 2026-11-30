@@ -12,7 +12,7 @@ Use Python 3.14, Node.js 24, npm, and curl. From this directory:
 ./run.sh live
 ```
 
-Open [CallSaathi Live AI](http://127.0.0.1:3000/#assistant). The launcher builds the frontend, starts the API, and waits for the frontend proxy to reach it. If prompted, enter the private `CALLSAATHI_OWNER_TOKEN` under **Owner access**. Press Ctrl+C in the launcher terminal to stop both services.
+Open [CallSaathi Live AI](http://127.0.0.1:3000/#assistant). The launcher builds the frontend, starts the API, and waits for the frontend proxy to reach it. If prompted, enter the private `CALLSAATHI_OWNER_TOKEN` on the **Sign in** page. Press Ctrl+C in the launcher terminal to stop both services.
 
 The existing private `.env` and SQLite history stay local. For a fresh setup, copy [.env.example](.env.example) to `.env` and set `CALLSAATHI_MODE=live`, `GROQ_API_KEY`, and a private `CALLSAATHI_OWNER_TOKEN` of at least 32 characters. Use `CALLSAATHI_PORT=8000` and `CALLSAATHI_FRONTEND_PORT=3000` to match the live URLs above. Use `CALLSAATHI_DB_PATH=data/live.sqlite3` to keep the live workspace database separate. Keep `.env` out of Git and shared copies.
 
@@ -20,7 +20,9 @@ For the key-free version, run `./run.sh demo` and open [port 3001](http://127.0.
 
 The native website uses one voice in the assistant and call simulator. English uses Kokoro **Heart**. Other languages use a local OmniVoice model conditioned on the included synthetic Heart sample. If audio playback fails, the assistant offers to replay the spoken reply. The static Docker frontend does not host the local voice runtime.
 
-The call simulator and assistant are voice-only. The microphone opens after each spoken reply and sends the next turn when the speaker pauses. After consent, the receptionist asks who is calling and what they want passed along. The owner can open the saved recap after a simulated call.
+The call simulator and assistant are voice-only. The microphone opens after each spoken reply and sends the next turn when the speaker pauses. After consent, the receptionist asks who is calling and what they want passed along. After consent, the simulator saves both sides of the conversation. Open the call in Call History to play or delete the recording. Ending the call during a turn preserves the audio captured so far. Declining or withdrawing consent discards the call.
+
+On a demo server, enter a name, role, and phone number, then enter the on-screen code `123456` to open the workspace. The fixed code is only for the sample workspace and is displayed on-screen without SMS. The form starts fresh on each visit, and the quick tour is available from the workspace menu. Private live servers use the owner access key. In Settings, choose a default route and a **While busy** route, then toggle Busy mode to apply it to the next eligible simulated call. Contact and group rules take precedence.
 
 On a fresh Apple Silicon installation, prepare multilingual audio once before starting the website. The setup downloads the public model weights and the voice runtime later uses them offline.
 
@@ -29,6 +31,10 @@ python3.11 -m venv data/voice/venv
 data/voice/venv/bin/python -m pip install mlx-audio==0.6.8 'huggingface_hub[hf_xet]==2.5.0'
 HF_HOME="$PWD/data/voice/huggingface" data/voice/venv/bin/hf download commandeaw/OmniVoice-MLX-4bit
 ```
+
+## Local preview with live AI
+
+Run `./run.sh live-preview` to use the existing backend Groq key with the local name, role, phone, and code entry. This mode binds to loopback, keeps the key on the server, uses the preview database, and simulates phone calls. The normal live mode uses the private owner access key and its own database.
 
 ## Run with Docker
 
@@ -96,7 +102,7 @@ A caller dials your **Twilio voice number**. Twilio rings the mobile in `OWNER_P
    | `TWILIO_MAX_TURNS` | `6` by default, including consent and silence retries |
    | `TWILIO_VOICE`, `TWILIO_VOICE_HI` | Twilio `<Say>` voices for Indian English and Hindi. The default is `Polly.Aditi` for both. With a bilingual voice such as `Polly.Kajal-Neural`, set `TWILIO_VOICE` alone. An explicit empty value uses the locale's voice configured in Twilio Console. |
    | `CALLSAATHI_MODE`, `GROQ_API_KEY` | `live` and your private Groq key for actual speech and conversation |
-   | `CALLSAATHI_OWNER_TOKEN` | A private random token of at least 32 characters. Enter the same token under **Owner access** in the web app. |
+   | `CALLSAATHI_OWNER_TOKEN` | A private random token of at least 32 characters. Enter the same token on the **Sign in** page in the web app. |
    | `CALLSAATHI_SEED_DEMO` | `0` for a new empty workspace. Existing database contents are preserved. |
 
    To generate an owner token locally, run `py -c "import secrets; print(secrets.token_urlsafe(32))"`. Keep all keys server-side.

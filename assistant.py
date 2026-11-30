@@ -851,7 +851,7 @@ def scripted_rule_patch(text: str, now: datetime) -> RulePatch:
                 break
         else:
             raise RuleInstructionError(
-                'Use a supported demo phrase, such as “Handle customer calls”, or edit the rules directly.'
+                'Use a supported phrase, such as “Handle customer calls”, or edit the rules directly.'
             )
     return patch
 

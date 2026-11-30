@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Bell, CalendarClock, ChevronDown, Headphones, HelpCircle, LogOut, MessageSquare, Phone, PhoneIncoming, Settings2, Sparkles } from 'lucide-react'
 import { errorText, formatDate, health, ownerApi, type CallDetail, type Profile } from './api'
 import { AssistantPage } from './Assistant'
-import { SignIn, Walkthrough } from './Onboarding'
+import { SignIn, Walkthrough, type Visit } from './Onboarding'
 import { Landing } from './Landing'
 import { CallHistory, CallRecord, Inbox, PriorityAlerts, ReminderList, TaskCard, TaskSummary, TasksPanel, dateKey, isUrgentToday } from './Records'
 import { SettingsPage } from './Settings'
@@ -31,7 +31,7 @@ function currentLocation(): { tab: Tab; callId?: string; taskPanel?: boolean } {
   return { tab }
 }
 
-type Session = { token: string; profile: Profile }
+type Session = { token: string; profile: Profile; visit?: Visit }
 
 function App({ session, signOut, initialSimulation }: {
   session: Session
@@ -68,6 +68,7 @@ function App({ session, signOut, initialSimulation }: {
   const reminder = reminders.data?.find(item => item.reminder_id === reminderId)
   const selectedTask = tasks.data?.find(task => task.task_id === taskId)
   const owner = profile.data ?? session.profile
+  const accountName = session.visit?.name ?? owner.display_name
   const telephony = status.data?.telephony
 
   useEffect(() => {
@@ -130,7 +131,8 @@ function App({ session, signOut, initialSimulation }: {
         <a href="#calls" className="mobile-brand"><img className="brand-icon" src={brandMark} alt="" />CallSaathi</a>
         <span className="desktop-crumb">Workspace <span aria-hidden="true">/</span> {activeTab.title}</span>
         <div className="top-actions">
-          <button className="account" aria-label="Workspace menu" onClick={() => setAccountOpen(true)}><span className="avatar">{Array.from(owner.display_name)[0]?.toUpperCase() || 'O'}</span><ChevronDown size={15} /></button>
+          {status.data?.mode === 'live' && !status.error && <span className="live-chip">Live AI</span>}
+          <button className="account" aria-label="Workspace menu" onClick={() => setAccountOpen(true)}><span className="avatar">{Array.from(accountName)[0]?.toUpperCase() || 'O'}</span><ChevronDown size={15} /></button>
         </div>
       </header>
       <main className="main" id="main-content">
@@ -159,7 +161,7 @@ function App({ session, signOut, initialSimulation }: {
     {simulator && <Simulator api={api} mode={status.data?.mode} close={() => setSimulator(false)} onFinish={refresh} onOpen={id => { setSimulator(false); openCall(id) }} />}
     {accountOpen && <Dialog title="Workspace" close={() => setAccountOpen(false)}>
       <div className="dialog-body stack">
-        <div><h3>{owner.display_name}</h3><p className="muted">{owner.business_name}</p></div>
+        <div><h3>{accountName}</h3><p className="muted">{session.visit?.role ?? owner.business_name}</p></div>
         <div className="actions">
           <button className="secondary" onClick={() => { setAccountOpen(false); setTour(true); window.scrollTo(0, 0) }}><HelpCircle size={17} /> Quick tour</button>
           <button className="secondary" onClick={signOut}><LogOut size={17} /> Sign out</button>
@@ -208,10 +210,10 @@ function Workspace() {
     if (!session) window.scrollTo(0, 0)
   }, [entry, session])
 
-  async function connect(token: string) {
+  async function connect(token: string, visit?: Visit) {
     const profile = await ownerApi(token).profile()
     if (simulate || !hasWorkspaceLocation()) window.history.replaceState(null, '', '#calls')
-    setSession({ token, profile })
+    setSession({ token, profile, visit })
   }
 
   function home() {

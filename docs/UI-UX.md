@@ -1,8 +1,12 @@
 # CallSaathi AI UI and UX
 
+## Public landing page
+
+Use the workspace’s navy, ice-white, slate, and clear blue palette. A 3D phone shows an example incoming call, AI handoff, and saved callback. The page explains the voice sample, call records, routing options, Jarvis, consent, use cases, and what runs in simulation. The Heart audio plays on request and the Busy mode sample switch only changes the greeting on the landing page. **Try a simulated call** opens the simulator after workspace entry. The phone’s ambient motion respects reduced-motion settings.
+
 ## Navigation
 
-Open new browsers on profile setup. Collect name and phone number, verify the on-screen demo code, and offer Student, Businessperson, Business owner, and Individual. Then open **Call History**. Returning browsers with a saved profile can open the requested view. Keep the five tabs in the same order on mobile and desktop. Use a labeled bottom bar on mobile and a sidebar on desktop, with a visible selected state.
+Open new browsers on the public landing page. Sample workspace entry asks for a name, role, and phone number for the current visit. It displays the fixed code `123456` on-screen and requires it before opening the workspace. The number is not sent to an SMS provider. Reloading a workspace view asks for entry again. The quick tour is available from the workspace menu. Private live workspaces use their owner access key. Keep the five tabs in the same order on mobile and desktop, with a bottom bar on mobile and a sidebar on desktop.
 
 | Tab | What the owner can do |
 | --- | --- |

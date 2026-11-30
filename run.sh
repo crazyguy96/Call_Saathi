@@ -5,9 +5,11 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 cd "$root"
 
 mode=${1:-live}
+preview_api_port=${CALLSAATHI_PORT:-8001}
+preview_web_port=${CALLSAATHI_FRONTEND_PORT:-3001}
 case "$mode:$#" in
     demo:1) default_api=8001; default_web=3001 ;;
-    live:0|live:1)
+    live:0|live:1|live-preview:1)
         if [ ! -f .env ]; then
             printf 'Live mode needs a private .env. See README.md.\n' >&2
             exit 1
@@ -17,13 +19,16 @@ case "$mode:$#" in
         set +a
         default_api=8000; default_web=3000
         ;;
-    *) printf 'Usage: %s [demo|live]\n' "$0" >&2; exit 2 ;;
+    *) printf 'Usage: %s [demo|live|live-preview]\n' "$0" >&2; exit 2 ;;
 esac
 
 python_command=${PYTHON:-python3}
 if [ "$mode" = live ]; then
     api_port=${CALLSAATHI_PORT:-${CALLSAATHI_API_PORT:-$default_api}}
     web_port=${CALLSAATHI_FRONTEND_PORT:-$default_web}
+elif [ "$mode" = live-preview ]; then
+    api_port=$preview_api_port
+    web_port=$preview_web_port
 else
     api_port=${CALLSAATHI_PORT:-$default_api}
     web_port=${CALLSAATHI_FRONTEND_PORT:-$default_web}
@@ -72,7 +77,13 @@ fi
 
 export VITE_API_BASE_URL=
 export CALLSAATHI_MODE="$mode"
-if [ "$mode" = demo ]; then
+app_target=api:app
+set --
+if [ "$mode" = live-preview ]; then
+    export CALLSAATHI_MODE=live CALLSAATHI_TELEPHONY=simulated CALLSAATHI_SEED_DEMO=1
+    app_target=api:create_local_visit_app
+    set -- --factory --no-proxy-headers
+elif [ "$mode" = demo ]; then
     unset GROQ_API_KEY GEMINI_API_KEY LLM_API_KEY
     export CALLSAATHI_SEED_DEMO=1 CALLSAATHI_OWNER_TOKEN=callsaathi-local-demo
     export CALLSAATHI_DB_PATH="$state/demo.sqlite3"
@@ -110,7 +121,7 @@ wait_for_health() {
     done
 }
 
-.venv/bin/python -B -m uvicorn api:app --host 127.0.0.1 --port "$api_port" --workers 1 &
+.venv/bin/python -B -m uvicorn "$app_target" "$@" --host 127.0.0.1 --port "$api_port" --workers 1 &
 api_pid=$!
 wait_for_health "$CALLSAATHI_API_TARGET/api/health" "$api_pid"
 
