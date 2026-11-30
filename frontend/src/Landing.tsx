@@ -1,24 +1,20 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowRight, AudioLines, Bell, CalendarClock, Check, ChevronDown, Clock3,
-  FileText, GitBranch, History, LockKeyhole, Mic, Phone, PhoneIncoming, Play, ShieldCheck, Square,
+  ArrowDown, ArrowRight, AudioLines, CalendarClock, Check, ChevronDown, Clock3,
+  FileText, Mic, Phone, PhoneIncoming, Play, ShieldCheck, Square,
 } from 'lucide-react'
 import mark from './assets/callsaathi-mark.png'
 import standardAudio from './assets/landing-standard.mp3'
 import busyAudio from './assets/landing-busy.mp3'
+import { CallStory } from './CallStory'
 import './landing.css'
+import './landing-experience.css'
 
 const regularGreeting = 'Thanks. Who’s calling, and what would you like me to pass along?'
 const busyGreeting = 'The owner is unavailable right now. I can take a short message. Who’s calling?'
 const sampleMessage = 'Could you call me tomorrow at 11 about the delivery?'
 const waveform = Array.from({ length: 56 }, (_, index) =>
   Math.round(7 + Math.abs(Math.sin(index * 1.79) * Math.sin(index * .36)) * 33))
-
-const callStages = [
-  { label: 'Ringing', heading: 'Priya Mehta', caption: 'Incoming call', button: 'Let AI answer', icon: PhoneIncoming },
-  { label: 'AI answers', heading: 'CallSaathi', caption: 'Asks for permission to record', button: 'Hear the greeting', icon: AudioLines },
-  { label: 'Follow-up saved', heading: 'Call Priya back', caption: 'Tomorrow at 11:00 AM', button: 'See the call recap', icon: CalendarClock },
-] as const
 
 const routes = [
   { label: 'AI answers', title: 'Let the AI handle the conversation.', detail: 'The receptionist asks permission, collects what matters, and can answer from information you’ve approved in your business profile.', result: 'The caller talks to the AI receptionist.', icon: AudioLines },
@@ -35,38 +31,6 @@ const questions = [
   { question: 'What can I ask Jarvis?', answer: 'Ask about callers, messages, pending tasks, and reminders in your workspace. Start voice once and Jarvis listens again after each spoken reply.' },
   { question: 'Can CallSaathi answer my real phone right now?', answer: 'This preview uses simulated calls. Real phone calls require a separate telephony setup.' },
 ] as const
-
-function RingingPhone() {
-  const [stage, setStage] = useState(0)
-  const active = callStages[stage]
-  const Icon = active.icon
-
-  return <div className="phone-scene" aria-label="Interactive example call">
-    <div className="phone-grid" aria-hidden="true" />
-    <div className="phone-orbits" data-stage={stage} aria-hidden="true"><i /><i /><i /></div>
-    <div className="device" data-stage={stage}>
-      <div className="device-screen">
-        <div className="device-top"><span>9:41</span><i /><span aria-hidden="true">▮▮▮</span></div>
-        <div className="device-content" key={stage} aria-live="polite">
-          <span className="device-avatar"><Icon size={32} strokeWidth={1.6} /></span>
-          <p>{active.caption}</p><strong>{active.heading}</strong>
-          {stage === 0 && <small>Calling your business</small>}
-          {stage === 1 && <small>Recording begins after consent</small>}
-          {stage === 2 && <small>Delivery enquiry</small>}
-        </div>
-        {stage === 0
-          ? <button className="device-action" onClick={() => setStage(1)}><Phone size={16} /> {active.button}</button>
-          : <a className="device-action" href={stage === 1 ? '#recording' : '#recap'}>{active.button}<ArrowRight size={14} /></a>}
-        <div className="device-home" aria-hidden="true" />
-      </div>
-    </div>
-    <div className="phone-route"><GitBranch size={16} /><div><small>CALL ROUTE</small><strong>{stage === 0 ? 'Incoming' : 'AI receptionist'}</strong></div></div>
-    <div className="phone-status"><span /><div><small>EXAMPLE CALL</small><strong>{active.label}</strong></div></div>
-    <div className="phone-controls" aria-label="Preview call stages">
-      {callStages.map(({ label }, index) => <button type="button" key={label} aria-pressed={stage === index} onClick={() => setStage(index)}>{label}</button>)}
-    </div>
-  </div>
-}
 
 function VoiceSample() {
   const [busy, setBusy] = useState(false)
@@ -119,24 +83,169 @@ function VoiceSample() {
 
 function RoutingOptions() {
   const [selected, setSelected] = useState(0)
+  const showcase = useRef<HTMLDivElement>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const manuallySelected = useRef(false)
+  const scrollStep = useRef(0)
   const route = routes[selected]
   const Icon = route.icon
-  return <div className="routing-options">
-    <div className="route-buttons" aria-label="Example call routes">
-      {routes.map(({ label, icon: OptionIcon }, index) =>
-        <button key={label} type="button" aria-pressed={selected === index} onClick={() => setSelected(index)}>
-          <OptionIcon size={19} /> {label}<ArrowRight size={16} />
-        </button>)}
+
+  useEffect(() => {
+    const container = showcase.current
+    const panel = stage.current
+    if (!container || !panel) return
+    const canAnimate = window.matchMedia('(prefers-reduced-motion: no-preference) and (min-height: 481px)')
+    let frame = 0
+
+    function update() {
+      frame = 0
+      if (!canAnimate.matches || !container || !panel) return
+      const bounds = container.getBoundingClientRect()
+      const distance = bounds.height - panel.offsetHeight
+      if (distance <= 0) return
+      const pinTop = parseFloat(window.getComputedStyle(panel).top) || 0
+      const progress = Math.max(0, Math.min(1, (pinTop - bounds.top) / distance))
+      const cursor = progress * routes.length
+      const next = Math.min(routes.length - 1, Math.floor(cursor))
+      if (next !== scrollStep.current) {
+        scrollStep.current = next
+        manuallySelected.current = false
+        setSelected(next)
+      }
+      panel.style.setProperty('--route-travel', manuallySelected.current ? '1' : String(cursor - next))
+      panel.style.setProperty('--route-progress', String(progress))
+    }
+
+    function queueUpdate() {
+      if (!frame && canAnimate.matches) frame = window.requestAnimationFrame(update)
+    }
+
+    function syncMotion() {
+      if (canAnimate.matches) queueUpdate()
+      else {
+        panel?.style.removeProperty('--route-travel')
+        panel?.style.removeProperty('--route-progress')
+      }
+    }
+
+    window.addEventListener('scroll', queueUpdate, { passive: true })
+    window.addEventListener('resize', queueUpdate)
+    canAnimate.addEventListener('change', syncMotion)
+    queueUpdate()
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', queueUpdate)
+      window.removeEventListener('resize', queueUpdate)
+      canAnimate.removeEventListener('change', syncMotion)
+    }
+  }, [])
+
+  function selectRoute(index: number) {
+    manuallySelected.current = true
+    stage.current?.style.setProperty('--route-travel', '1')
+    setSelected(index)
+  }
+
+  return <div className="routing-scroll" ref={showcase}>
+    <div className="routing-options routing-stage" ref={stage}>
+      <div className="routing-map" aria-hidden="true" data-route={selected}>
+        <div className="routing-paths"><i /><i /><i /><i /></div>
+        <div className="routing-beam"><span /><i /></div>
+        <div className="routing-source"><PhoneIncoming size={28} /><span>Incoming call</span></div>
+        <div className="routing-destination" key={route.label}>
+          <Icon size={30} /><span>{route.label}</span>
+        </div>
+      </div>
+      <div className="routing-progress" aria-hidden="true"><span /></div>
+      <div className="route-buttons" aria-label="Example call routes">
+        {routes.map(({ label, icon: OptionIcon }, index) =>
+          <button key={label} type="button" aria-pressed={selected === index} onClick={() => selectRoute(index)}>
+            <OptionIcon size={19} /> {label}
+          </button>)}
+      </div>
+      <div className="route-example" aria-live="polite">
+        <div className="route-copy" key={route.label}>
+          <h3>{route.title}</h3><p>{route.detail}</p>
+          <div className="route-result"><Check size={17} /> {route.result}</div>
+        </div>
+      </div>
     </div>
-    <div className="route-example" aria-live="polite">
-      <span className="route-icon"><Icon size={28} /></span>
-      <h3>{route.title}</h3><p>{route.detail}</p>
-      <div><Check size={17} /> {route.result}</div>
+  </div>
+}
+
+const prompts = [
+  { question: 'Who called me today?', reply: 'Priya Mehta called about a delivery and asked you to call her back.' },
+  { question: 'What does Priya need?', reply: 'She wants to discuss her delivery and asked for a callback.' },
+  { question: 'Which callbacks are due tomorrow?', reply: 'Call Priya back tomorrow at 11:00 AM.' },
+]
+
+function JarvisPreview() {
+  const [selected, setSelected] = useState(0)
+  return <div className="jarvis-stage" data-scene data-reveal>
+    <div className="jarvis-visual" aria-hidden="true">
+      <div className="jarvis-rings" key={selected}><i /><i /><i /></div>
+      <div className="jarvis-core"><Mic size={46} strokeWidth={1.45} /></div>
+      <div className="jarvis-signal">{waveform.filter((_, index) => index % 2 === 0).map((height, index) =>
+        <i key={index} style={{ height, animationDelay: `${index * -47}ms` }} />)}</div>
+    </div>
+    <div className="jarvis-interaction">
+      <p className="landing-kicker">EXAMPLE QUESTIONS</p>
+      <div className="jarvis-prompts" aria-label="Example questions for Jarvis">
+        {prompts.map(({ question }, index) => <button type="button" key={question} aria-pressed={selected === index}
+          onClick={() => setSelected(index)}>{question}</button>)}
+      </div>
+      <div className="jarvis-answer" aria-live="polite">
+        <small>Example reply</small>
+        <p key={selected}>{prompts[selected].reply}</p>
+      </div>
     </div>
   </div>
 }
 
 export function Landing({ start }: { start: (simulate: boolean) => void }) {
+  const content = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (!content.current || typeof IntersectionObserver === 'undefined' ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        entry.target.classList.add('landing-entered')
+        observer.unobserve(entry.target)
+      }
+    }, { threshold: 0.12 })
+    const scenes = [...content.current.querySelectorAll<HTMLElement>('[data-scene]')]
+    content.current.querySelectorAll('[data-reveal]').forEach(section => observer.observe(section))
+    let frame = 0
+
+    function updateScenes() {
+      frame = 0
+      const height = window.innerHeight
+      const views = scenes.map(scene => scene.getBoundingClientRect())
+      scenes.forEach((scene, index) => {
+        const view = views[index]
+        if (view.bottom < 0 || view.top > height) return
+        const progress = Math.min(1, Math.max(0, (height - view.top) / (height + view.height)))
+        scene.style.setProperty('--scene-progress', progress.toFixed(3))
+      })
+    }
+
+    function scheduleScenes() {
+      if (!frame) frame = window.requestAnimationFrame(updateScenes)
+    }
+
+    window.addEventListener('scroll', scheduleScenes, { passive: true })
+    window.addEventListener('resize', scheduleScenes)
+    scheduleScenes()
+    return () => {
+      observer.disconnect()
+      window.cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', scheduleScenes)
+      window.removeEventListener('resize', scheduleScenes)
+    }
+  }, [])
+
   return <div className="call-landing" id="top">
     <header className="landing-nav landing-frame">
       <a className="landing-brand" href="#top"><img src={mark} width="39" height="39" alt="" />CallSaathi</a>
@@ -145,125 +254,102 @@ export function Landing({ start }: { start: (simulate: boolean) => void }) {
       </nav>
       <button className="landing-outline" onClick={() => start(false)}>Sign in <ArrowRight size={16} /></button>
     </header>
-    <main>
-      <section className="landing-hero landing-frame" aria-labelledby="landing-title">
-        <div className="hero-copy">
-          <p className="landing-kicker"><i /> AI RECEPTIONIST</p>
-          <h1 id="landing-title">Miss a call.<br /><em>Keep the<br />conversation.</em></h1>
-          <p className="hero-lede">CallSaathi answers when you’re away, remembers what the caller needed, and shows you what to do next.</p>
-          <div className="landing-actions">
-            <button className="landing-primary" onClick={() => start(true)}>Try a simulated call <ArrowRight size={18} /></button>
-            <a className="landing-text-link" href="#recording"><Play size={15} /> Hear the AI</a>
+    <main ref={content} className="landing-main">
+      <CallStory>
+        <p className="landing-kicker"><i /> AI RECEPTIONIST</p>
+        <h1 id="landing-title">Miss a call.<br /><em>Keep the conversation.</em></h1>
+        <p className="hero-lede">CallSaathi answers when you’re away, remembers what the caller needed, and shows you what to do next.</p>
+        <div className="landing-actions">
+          <button className="landing-primary" onClick={() => start(true)}>Try a simulated call <ArrowRight size={18} /></button>
+          <a className="landing-text-link" href="#recording"><Play size={15} /> Hear the AI</a>
+        </div>
+        <a className="hero-scroll" href="#how-it-works"><ArrowDown size={17} /> Follow Priya’s call</a>
+      </CallStory>
+
+      <div className="landing-content landing-frame">
+        <section className="landing-chapter outcome-chapter" aria-labelledby="handoff-heading">
+          <div className="outcome-title scene-heading" data-reveal>
+            <h2 id="handoff-heading">The call ends.<br /><em>The details stay.</em></h2>
+            <p>What Priya said becomes a recording, a recap, and a callback you can act on.</p>
           </div>
-        </div>
-        <RingingPhone />
-        <a className="hero-scroll" href="#how-it-works"><ArrowDown size={17} /> See what happens to a call</a>
-      </section>
-
-      <section className="landing-section landing-frame" id="how-it-works" aria-labelledby="flow-heading">
-        <div className="section-heading-landing">
-          <p className="landing-kicker"><i /> HOW IT WORKS</p>
-          <h2 id="flow-heading">From first ring<br />to <em>next step.</em></h2>
-          <p>A caller asks about a delivery. Follow that one request from the phone to the callback in your workspace.</p>
-        </div>
-        <div className="workflow">
-          <article><span className="feature-icon"><PhoneIncoming size={23} /></span><h3>The call comes in</h3><p>Your saved routing rules tell CallSaathi whether to answer, take a message, ring you, or block the call.</p></article>
-          <article><span className="feature-icon"><ShieldCheck size={23} /></span><h3>The AI asks permission</h3><p>The receptionist introduces itself, asks to record, and collects the caller’s name and reason for calling.</p></article>
-          <article><span className="feature-icon"><History size={23} /></span><h3>You catch up</h3><p>Open Call History for the recording and transcript, Messages for recaps, and Notifications for tasks and reminders.</p></article>
-        </div>
-      </section>
-
-      <section className="landing-band" aria-labelledby="voice-heading">
-        <div className="landing-frame landing-split">
-          <div className="section-heading-landing">
-            <p className="landing-kicker"><i /> RECEPTIONIST VOICE</p>
-            <h2 id="voice-heading">Hear how it <em>answers.</em></h2>
-            <p>Play the normal post-consent greeting, then switch on Busy mode in this sample to compare how the receptionist offers to take a message.</p>
-            <p className="landing-note"><LockKeyhole size={17} /> Sample playback uses a fictional call.</p>
+          <div className="handoff-graphic outcome-motion" aria-hidden="true" data-scene data-reveal>
+            <div className="handoff-track" />
+            <span className="handoff-record"><AudioLines size={44} /><i /></span>
+            <span className="handoff-recap"><FileText size={44} /><i /></span>
+            <span className="handoff-task"><CalendarClock size={44} /><i /></span>
           </div>
-          <VoiceSample />
-        </div>
-      </section>
-
-      <section className="landing-section landing-frame recap-section" id="recap" aria-labelledby="records-heading">
-        <div className="section-heading-landing">
-          <p className="landing-kicker"><i /> THE WORKSPACE</p>
-          <h2 id="records-heading">Pick up where<br />the <em>call left off.</em></h2>
-          <p>Recording, recap, and follow-up are linked to the same call, so you can see where each detail came from.</p>
-        </div>
-        <div className="workspace-preview">
-          <div className="workspace-preview-top"><span><PhoneIncoming size={19} /> Priya Mehta</span><small>EXAMPLE CALL</small></div>
-          <div className="workspace-preview-grid">
-            <article><AudioLines size={21} /><h3>Recording and transcript</h3><p>Play both sides of the conversation or scan what was said.</p><blockquote>“{sampleMessage}”</blockquote></article>
-            <article><FileText size={21} /><h3>Call recap</h3><p>See why the person called and what they asked you to do.</p><div className="preview-example">Priya wants to discuss her delivery and asked for a callback.</div></article>
-            <article><CalendarClock size={21} /><h3>Task and reminder</h3><p>See the callback request and its due time in Notifications.</p><div className="preview-example"><strong>Call Priya back</strong><small>Tomorrow · 11:00 AM</small></div></article>
+          <div className="outcome-stage" data-scene data-reveal>
+            <div className="outcome-glow" aria-hidden="true" />
+            <div className="outcome-recording">
+              <VoiceSample />
+              <p className="landing-note">Switch on Busy mode to hear how the greeting changes when the AI takes a message.</p>
+            </div>
+            <div className="workspace-preview" id="recap">
+              <div className="workspace-preview-top"><span><PhoneIncoming size={19} /> Priya Mehta</span><small>EXAMPLE CALL</small></div>
+              <dl className="workspace-preview-grid">
+                <div><dt><AudioLines size={20} /> Recording and transcript</dt><dd>“{sampleMessage}”</dd></div>
+                <div><dt><FileText size={20} /> Call recap</dt><dd>Priya wants to discuss her delivery and asked for a callback.</dd></div>
+                <div><dt><CalendarClock size={20} /> Follow-up</dt><dd>Call Priya back tomorrow at 11:00 AM.</dd></div>
+              </dl>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <section className="landing-band" id="routing" aria-labelledby="routing-heading">
-        <div className="landing-frame landing-split">
-          <div className="section-heading-landing">
-            <p className="landing-kicker"><i /> CALL ROUTING</p>
-            <h2 id="routing-heading">Decide who<br /><em>picks up.</em></h2>
-            <p>Set a default route, choose what happens while you’re busy, and give specific contacts or groups their own rules.</p>
-            <p className="landing-note"><Clock3 size={17} /> The Busy mode shortcut applies your chosen route for one hour.</p>
+        <section className="landing-chapter feature-chapter" id="routing" aria-labelledby="routing-heading">
+          <div className="scene-heading" data-reveal>
+            <p className="landing-kicker">CALL ROUTING</p>
+            <h2 id="routing-heading">Decide who <em>picks up.</em></h2>
+            <p>Give family, customers, and unknown callers their own routes. Scroll through the options or pick one below.</p>
           </div>
           <RoutingOptions />
-        </div>
-      </section>
+          <p className="landing-note scene-note"><Clock3 size={16} /> Busy mode applies your chosen route for one hour.</p>
+        </section>
 
-      <section className="landing-section landing-frame landing-split" id="jarvis" aria-labelledby="jarvis-heading">
-        <div className="section-heading-landing">
-          <p className="landing-kicker"><i /> JARVIS</p>
-          <h2 id="jarvis-heading">Ask your calls<br /><em>out loud.</em></h2>
-          <p>Start voice and ask about the calls and tasks in your workspace. Jarvis answers aloud and listens again when it finishes speaking.</p>
-        </div>
-        <div className="jarvis-example">
-          <span className="jarvis-mic"><Mic size={29} /></span>
-          <h3>Try asking Jarvis</h3>
-          <ul><li>“Who called me today?”</li><li>“What does Priya need?”</li><li>“Which callbacks are due tomorrow?”</li></ul>
-        </div>
-      </section>
+        <section className="landing-chapter feature-chapter jarvis-chapter" id="jarvis" aria-labelledby="jarvis-heading">
+          <div className="scene-heading" data-reveal>
+            <p className="landing-kicker">JARVIS</p>
+            <h2 id="jarvis-heading">Ask your calls <em>out loud.</em></h2>
+            <p>Ask about calls and tasks in your workspace. Jarvis answers aloud and listens for your next question.</p>
+          </div>
+          <JarvisPreview />
+        </section>
 
-      <section className="landing-section landing-frame consent-section" aria-labelledby="consent-heading">
-        <div className="section-heading-landing">
-          <p className="landing-kicker"><i /> RECORDING CONTROLS</p>
-          <h2 id="consent-heading">The caller chooses.<br /><em>You manage the record.</em></h2>
+        <div className="landing-chapter landing-pair landing-details">
+          <section id="about" className="section-heading-landing" aria-labelledby="about-heading" data-reveal>
+            <p className="landing-kicker">ABOUT CALLSAATHI</p>
+            <h2 id="about-heading">For the calls <em>you can’t take.</em></h2>
+            <p>Let people speak in their own words and return to the conversation when you have time.</p>
+            <dl className="landing-use-cases">
+              <div><dt>Businesses</dt><dd>Catch a delivery request while you’re helping another customer.</dd></div>
+              <div><dt>Independent professionals</dt><dd>Keep appointments uninterrupted and review client callbacks when you’re free.</dd></div>
+              <div><dt>Personal calls</dt><dd>Route family and priority contacts straight to you.</dd></div>
+            </dl>
+          </section>
+          <section className="section-heading-landing" aria-labelledby="consent-heading" data-reveal>
+            <p className="landing-kicker">RECORDING CONTROLS</p>
+            <h2 id="consent-heading">The caller chooses. <em>You manage the record.</em></h2>
+            <p>Both voices are saved after consent. If the caller declines or changes their mind, the app discards the call.</p>
+            <dl className="landing-use-cases">
+              <div><dt>Play or remove audio</dt><dd>Listen to the call from its record. Removing the audio keeps the transcript, recap, and tasks.</dd></div>
+              <div><dt>Keep important calls</dt><dd>Use the workspace’s retention period or turn on Keep call history for specific contacts.</dd></div>
+            </dl>
+          </section>
         </div>
-        <div className="workflow consent-grid">
-          <article><span className="feature-icon"><LockKeyhole size={23} /></span><h3>Consent comes first</h3><p>The simulated conversation is saved only after the caller agrees. Declining or withdrawing consent discards the call.</p></article>
-          <article><span className="feature-icon"><AudioLines size={23} /></span><h3>Play or delete audio</h3><p>Load audio from the call record. You can remove just the recording and keep the transcript and recap.</p></article>
-          <article><span className="feature-icon"><Bell size={23} /></span><h3>Choose what to keep</h3><p>Call records follow the workspace retention period. Enable Keep call history for contacts whose calls you want to retain.</p></article>
-        </div>
-      </section>
 
-      <section className="landing-section landing-frame landing-split landing-about" id="about" aria-labelledby="about-heading">
-        <div className="section-heading-landing">
-          <p className="landing-kicker"><i /> ABOUT CALLSAATHI</p>
-          <h2 id="about-heading">Built for the calls<br /><em>you can’t take.</em></h2>
-          <p>CallSaathi brings the receptionist and the follow-up into one workspace. The person calling can leave the details in their own words, and you can pick up the conversation when you’re free.</p>
-        </div>
-        <dl className="about-scenarios">
-          <div><dt>Business owners</dt><dd>Catch customer requests, delivery questions, and callback times while you’re helping someone else.</dd></div>
-          <div><dt>Independent professionals</dt><dd>Stay focused during appointments, then review client messages and the next actions together.</dd></div>
-          <div><dt>Personal calls</dt><dd>Give family and other priority contacts a different route from unknown callers.</dd></div>
-        </dl>
-      </section>
-
-      <section className="landing-band" id="questions" aria-labelledby="faq-heading">
-        <div className="landing-frame landing-split">
-          <div className="section-heading-landing"><p className="landing-kicker"><i /> FAQ</p><h2 id="faq-heading">Good to <em>know.</em></h2></div>
+        <section className="landing-chapter landing-questions landing-pair" id="questions" aria-labelledby="faq-heading" data-reveal>
+          <div className="section-heading-landing"><h2 id="faq-heading">Good to <em>know.</em></h2></div>
           <div className="landing-faq">{questions.map(({ question, answer }) =>
             <details key={question}><summary>{question}<ChevronDown size={18} /></summary><p>{answer}</p></details>)}</div>
-        </div>
-      </section>
+        </section>
 
-      <section className="landing-frame landing-close" aria-labelledby="landing-close-title">
-        <h2 id="landing-close-title">Make the <em>first call.</em></h2>
-        <p>Be the caller, hear the receptionist, and see what lands in Call History.</p>
-        <button className="landing-primary" onClick={() => start(true)}>Try a simulated call <ArrowRight size={18} /></button>
-      </section>
+        <section className="landing-close" aria-labelledby="landing-close-title" data-reveal>
+          <div>
+            <h2 id="landing-close-title">Make the <em>first call.</em></h2>
+            <p>Hear the receptionist and see what lands in Call History.</p>
+          </div>
+          <button className="landing-primary" onClick={() => start(true)}>Try a simulated call <ArrowRight size={18} /></button>
+        </section>
+      </div>
     </main>
     <footer className="landing-footer landing-frame">
       <a className="landing-brand" href="#top"><img src={mark} width="34" height="34" alt="" />CallSaathi</a>
