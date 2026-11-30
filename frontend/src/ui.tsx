@@ -99,7 +99,21 @@ function playbackWav(buffer: AudioBuffer, duration: number) {
 
 type Playback = { controller: AbortController; source?: AudioBufferSourceNode; capture?: (interrupted: boolean) => void }
 
-export function useSpeech() {
+type SpeechRequest = (text: string, language: string, signal: AbortSignal) => Promise<Blob>
+const hostedSpeech = import.meta.env.VITE_CALLSAATHI_HOSTED_SPEECH === '1'
+
+async function localSpeech(text: string, language: string, signal: AbortSignal) {
+  const response = await fetch('/api/local-speech', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, language }),
+    signal,
+  })
+  if (!response.ok) throw new Error('Speech unavailable')
+  return response.blob()
+}
+
+export function useSpeech(requestSpeech: SpeechRequest) {
   const [speaking, setSpeaking] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [speechError, setSpeechError] = useState('')
@@ -151,21 +165,15 @@ export function useSpeech() {
     function fail() {
       if (playback.current !== active) return
       stop()
-      setSpeechError('The Heart voice could not play this reply. Try replaying it.')
+      setSpeechError('Could not play this reply. Try replaying it.')
       complete?.(false)
     }
     playbackTimer.current = window.setTimeout(fail, 45000)
 
     void (async () => {
       try {
-        const response = await fetch('/api/local-speech', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, language: lang }),
-          signal: active.controller.signal,
-        })
-        if (!response.ok) throw new Error('Speech unavailable')
-        const buffer = await audio.decodeAudioData(await response.arrayBuffer())
+        const clip = await (hostedSpeech ? requestSpeech : localSpeech)(text, lang, active.controller.signal)
+        const buffer = await audio.decodeAudioData(await clip.arrayBuffer())
         await audio.resume()
         if (playback.current !== active) return
         const source = audio.createBufferSource()

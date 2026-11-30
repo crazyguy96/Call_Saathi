@@ -17,16 +17,25 @@ jobs:
       - run: python -m unittest discover -s tests -q
 
   docker:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose up --build --wait
-      - name: Verify frontend, API proxy, and key-free demo sample
+      - name: Start a clean checkout without environment credentials
         run: |
-          curl --fail --silent http://127.0.0.1:3000/ | grep -F '<title>CallSaathi AI</title>'
-          curl --fail --silent http://127.0.0.1:3000/api/health | grep -F 'scripted_demo'
-          curl --fail --silent -X POST http://127.0.0.1:3000/api/audio/transcribe \
+          test ! -e .env
+          docker compose up --build --wait
+      - name: Verify the rendered app, API proxy, and key-free voice
+        run: |
+          google-chrome --headless --no-sandbox --disable-dev-shm-usage --dump-dom \
+            --virtual-time-budget=5000 http://127.0.0.1:3000/ > "$RUNNER_TEMP/callsaathi.html"
+          grep -F 'Try a simulated call' "$RUNNER_TEMP/callsaathi.html"
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/health | grep -F 'scripted_demo'
+          curl --fail --silent --show-error -X POST http://127.0.0.1:3000/api/audio/transcribe \
             -H 'Authorization: Bearer callsaathi-local-demo' -H 'Content-Type: audio/wav' \
             --data-binary @demo_assets/hinglish.wav
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/hosted-speech \
+            -H 'Authorization: Bearer callsaathi-local-demo' -H 'Content-Type: application/json' \
+            --data '{"text":"Welcome to CallSaathi.","language":"en"}' -o "$RUNNER_TEMP/callsaathi.wav"
+          test "$(head -c 4 "$RUNNER_TEMP/callsaathi.wav")" = RIFF
       - if: always()
         run: docker compose logs && docker compose down

@@ -36,7 +36,7 @@ export function Simulator({ api, mode, close, onFinish, onOpen }: {
   const resolving = useRef(false)
   const autoAttempted = useRef(false)
   const meter = useRef<HTMLDivElement>(null)
-  const speech = useSpeech()
+  const speech = useSpeech(api.speech)
   const recorder = useRecorder(true)
   const browserVoice = useBrowserVoice()
   const contacts = useResource(api.contacts, 0)

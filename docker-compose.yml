@@ -4,7 +4,7 @@ services:
       context: .
       dockerfile: frontend/Dockerfile
     ports:
-      - "127.0.0.1:${CALLSAATHI_FRONTEND_PORT:-3000}:8080"
+      - "${CALLSAATHI_FRONTEND_PORT:-3000}:8080"
     depends_on:
       api:
         condition: service_healthy
@@ -17,6 +17,7 @@ services:
 
   api:
     build: .
+    user: "10001:10001"
     ports:
       - "127.0.0.1:${CALLSAATHI_PORT:-8000}:8000"
     environment:
@@ -42,6 +43,8 @@ services:
       GEMINI_MODEL: "${GEMINI_MODEL:-gemini-3.5-flash-lite}"
     volumes:
       - callsaathi_data:/data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777
     read_only: true
     cap_drop:
       - ALL

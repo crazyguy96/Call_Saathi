@@ -2,6 +2,16 @@
 
 This is the runnable CallSaathi project. The live caller pipeline is based on the **first multilingual backend** from the original `CallSaathi-Batch6-Multilingual.zip`. It is integrated with the React frontend, timed call handoff, and owner assistant. The browser simulator is available in both modes. An optional Twilio bridge accepts calls to a voice-enabled Twilio number.
 
+## Run the GitHub submission
+
+From a fresh clone, with Docker and Docker Compose running:
+
+```sh
+docker compose up --build -d --wait
+```
+
+Open [CallSaathi on port 3000](http://localhost:3000). The landing page and sample workspace work without a `.env` file or API keys. Choose **Try a simulated call** and use the displayed demo code to enter the workspace. Live Groq and real phone calls require separate configuration.
+
 For the real-phone setup on Windows, jump to [Twilio trial bridge (experimental)](#twilio-trial-bridge-experimental).
 
 ## Run locally
@@ -18,7 +28,7 @@ The existing private `.env` and SQLite history stay local. For a fresh setup, co
 
 For the key-free version, run `./run.sh demo` and open [port 3001](http://127.0.0.1:3001). It uses `data/demo.sqlite3` for its own sample history. The launcher installs dependencies when needed. Both modes accept port overrides, and live mode reads its configured ports from `.env`.
 
-The native website uses one voice in the assistant and call simulator. English uses Kokoro **Heart**. Other languages use a local OmniVoice model conditioned on the included synthetic Heart sample. If audio playback fails, the assistant offers to replay the spoken reply. The static Docker frontend does not host the local voice runtime.
+The native website uses one voice in the assistant and call simulator. English uses Kokoro **Heart**. Other languages use a local OmniVoice model conditioned on the included synthetic Heart sample. If audio playback fails, the assistant offers to replay the spoken reply. The Docker setup uses eSpeak NG for spoken replies and runs without model downloads.
 
 The call simulator and assistant are voice-only. The microphone opens after each spoken reply and sends the next turn when the speaker pauses. After consent, the receptionist asks who is calling and what they want passed along. After consent, the simulator saves both sides of the conversation. Open the call in Call History to play or delete the recording. Ending the call during a turn preserves the audio captured so far. Declining or withdrawing consent discards the call.
 
@@ -52,7 +62,7 @@ Compose uses the root backend [Dockerfile](Dockerfile) and the [frontend Dockerf
 | --- | --- |
 | [frontend/](frontend/) | React and TypeScript UI, dependency lockfile, Vite config, and Nginx/Docker setup |
 | [api.py](api.py) and Python modules | FastAPI, original multilingual caller processing, storage, and owner assistant |
-| [compose.yaml](compose.yaml) and [Dockerfile](Dockerfile) | Container startup and backend image |
+| [docker-compose.yml](docker-compose.yml) and [Dockerfile](Dockerfile) | Container startup and backend image |
 | [demo_assets/](demo_assets/) | Sample audio for the key-free simulator and provider check |
 | [tests/](tests/) | API, provider, recap, and original multilingual regression tests |
 | [docs/](docs/) | [Frontend context](docs/FRONTEND_CONTEXT.md), [backend context](docs/BACKEND_CONTEXT.md), [API contract](docs/API_CONTRACT.md), and product specs |
@@ -75,7 +85,7 @@ A caller dials your **Twilio voice number**. Twilio rings the mobile in `OWNER_P
 ### Windows setup
 
 1. Extract the ZIP. Open the inner **CallSaathi** folder in VS Code. Start Docker Desktop and open a PowerShell terminal there.
-2. Put your private backend `.env` beside `compose.yaml`. For a new setup, run the following command. It preserves an existing file.
+2. Put your private backend `.env` beside `docker-compose.yml`. For a new setup, run the following command. It preserves an existing file.
 
    ```powershell
    if (!(Test-Path .env)) { Copy-Item .env.example .env }
@@ -154,4 +164,4 @@ The replay runs the application locally in a temporary database, simulates the f
 
 The uploaded integrated app passed 95 existing tests before editing. The finished suite passed **111 tests** on Python 3.14.10, including 16 phone bridge regressions. The original React source built with Node 24. A separate local socket check ran Uvicorn and the built frontend, fetched health through its API proxy, then exercised a signed incoming call, unanswered handoff, refusal and hang-up. The offline WAV replay returned a ready recap, one task, and no saved audio. Docker build inputs and Compose settings were checked. A Docker engine, private account credentials and a live telephone call were unavailable for verification.
 
-Implementation files are `twilio_bridge.py`, `api.py`, `requirements.txt`, `Dockerfile`, `.dockerignore`, `compose.yaml`, `.env.example`, `tests/test_twilio_bridge.py`, `tests/replay_phone.py`, this README and `docs/PRD.md`. The uploaded frontend and the 28 existing API operations are included. Simulator health keeps its original schema. With the bridge enabled, the health label becomes `twilio`.
+Implementation files are `twilio_bridge.py`, `api.py`, `requirements.txt`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `.env.example`, `tests/test_twilio_bridge.py`, `tests/replay_phone.py`, this README and `docs/PRD.md`. The uploaded frontend and the 28 existing API operations are included. Simulator health keeps its original schema. With the bridge enabled, the health label becomes `twilio`.

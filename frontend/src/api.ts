@@ -134,6 +134,9 @@ export function ownerApi(token: string) {
     saveRules: (rules: Rules) => write<Rules>('PUT', '/rules', { rules, confirmed: true }),
     chat: (text: string, conversation_id: string | null, confirmation_id?: string) =>
       write<AssistantTurn>('POST', '/assistant/chat', { text, conversation_id, confirmation_id }),
+    speech: (text: string, language: string, signal: AbortSignal) => request<Blob>('/hosted-speech', {
+      token, method: 'POST', body: { text, language }, signal, audio: true,
+    }),
     transcribe: (blob: Blob) => write<Transcription>('POST', '/audio/transcribe', blob),
   }
 }

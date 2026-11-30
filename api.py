@@ -8,10 +8,12 @@ import os
 import re
 import secrets
 import sqlite3
+import subprocess
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic, perf_counter
 from typing import Annotated, Generic, Literal, TypeVar
@@ -67,6 +69,11 @@ class Items(BaseModel, Generic[Item]):
 
 class Input(BaseModel):
     model_config = ConfigDict(extra='forbid')
+
+
+class SpeechInput(Input):
+    text: Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=2000)]
+    language: Annotated[str, StringConstraints(strict=True, pattern=r'^[a-z]{2,8}$')]
 
 
 class ProfileInput(Input):
@@ -690,6 +697,22 @@ def create_app(db_path: Path | str | None = None, *, provider=None,
     @app.get('/api/health', response_model=health_model)
     def health(request: Request) -> Health:
         return health_model(mode=mode(request))
+
+    if os.getenv('CALLSAATHI_HOSTED_SPEECH') == '1':
+        @app.post('/api/hosted-speech', dependencies=[Owner], include_in_schema=False)
+        def hosted_speech(body: SpeechInput):
+            try:
+                with TemporaryDirectory() as folder:
+                    output = Path(folder) / 'speech.wav'
+                    subprocess.run(
+                        ['espeak-ng', '-v', body.language, '-b', '1', '-w', str(output), '--stdin'],
+                        input=body.text.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=10, check=True,
+                    )
+                    audio = output.read_bytes()
+            except (OSError, subprocess.SubprocessError):
+                raise fail(503, 'provider_unavailable', 'Could not generate audio for this reply.') from None
+            return Response(audio, media_type='audio/wav', headers={'Cache-Control': 'no-store'})
 
     @app.get('/api/profile', response_model=Profile, dependencies=[Owner])
     def profile(db: Database):

@@ -16,7 +16,7 @@ export function AssistantPage({
   send: (value: string, confirmationId?: string) => Promise<AssistantTurn | undefined>
   reset: () => void; busy: boolean; error: string; routeRules: (text: string) => void
 }) {
-  const speech = useSpeech()
+  const speech = useSpeech(api.speech)
   const recorder = useRecorder(true)
   const browserVoice = useBrowserVoice()
   const { data: settings } = useResource(api.settings, 0)
